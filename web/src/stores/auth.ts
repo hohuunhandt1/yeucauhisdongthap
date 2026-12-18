@@ -104,8 +104,21 @@ export const useAuth = defineStore('auth', () => {
     await refresh()
     return ''
   }
+  /** Supabase đã bật đăng nhập Google chưa (đọc /auth/v1/settings, công khai). */
+  async function googleEnabled(): Promise<boolean> {
+    try {
+      const c = sb() as unknown as { supabaseUrl: string; supabaseKey: string }
+      const s = await fetch(`${c.supabaseUrl}/auth/v1/settings`, { headers: { apikey: c.supabaseKey } }).then((r) => r.json())
+      return !!s?.external?.google
+    } catch {
+      return true // không kiểm tra được thì cứ thử, Supabase sẽ báo lỗi
+    }
+  }
+  const GOOGLE_OFF = 'Đăng nhập bằng Google chưa được bật. Hãy dùng "Mã qua email" hoặc mật khẩu.'
+
   /** Google: luôn hỏi chọn tài khoản để trình duyệt đăng nhập nhiều Gmail vẫn chạy đúng. */
   async function signInGoogle(next = '/'): Result {
+    if (!(await googleEnabled())) return GOOGLE_OFF
     const redirectTo = `${origin()}/dang-nhap${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`
     const { error } = await sb().auth.signInWithOAuth({
       provider: 'google',
@@ -156,6 +169,7 @@ export const useAuth = defineStore('auth', () => {
     return error ? authErrorMessage(error) : ''
   }
   async function linkGoogle(redirectPath = '/cai-dat?tab=bao-mat'): Result {
+    if (!(await googleEnabled())) return GOOGLE_OFF
     const { error } = await sb().auth.linkIdentity({
       provider: 'google',
       options: { redirectTo: `${origin()}${redirectPath}`, queryParams: { prompt: 'select_account' } },
