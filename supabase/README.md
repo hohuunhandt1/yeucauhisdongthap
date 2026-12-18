@@ -18,6 +18,7 @@ Migration `20261218000001` → `20261218000009` đã chạy trên project và đ
 Test `tests/tuan1_test.sql`: **33/33 đạt**.
 
 Migration `20261218000010_auth` (Tuần 2) đã chạy; test `tests/tuan2_test.sql`: **16/16 đạt**.
+Migration `20261219000011_otp_cho_nguoi_duoc_moi` đã chạy: hàm `confirm_invited` để người được mời chưa bấm link vẫn xin được mã OTP.
 
 ## Cấu hình Supabase Auth (đặt trên Dashboard ngày 18/12/2026)
 
