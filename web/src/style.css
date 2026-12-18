@@ -1,0 +1,44 @@
+@import 'tailwindcss';
+
+/* Chế độ tối bật bằng class .dark trên <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens – tông xanh nước biển theo logo VNPT.
+ * brand-600 (#0072bc) là màu chính tạm thời; sẽ chỉnh theo file logo chính thức ở Tuần 1.
+ */
+@theme {
+  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+
+  --color-brand-50: #eef7fd;
+  --color-brand-100: #d7ecfa;
+  --color-brand-200: #b2d9f5;
+  --color-brand-300: #7fbfee;
+  --color-brand-400: #449fe2;
+  --color-brand-500: #1b84d0;
+  --color-brand-600: #0072bc;
+  --color-brand-700: #005b98;
+  --color-brand-800: #064d7d;
+  --color-brand-900: #0b4168;
+  --color-brand-950: #082a46;
+
+  /* 9 trạng thái workflow (kế thừa STATUS_SEED, tinh chỉnh theo tông xanh) */
+  --color-st-draft: #94a3b8;
+  --color-st-pending: #f59e0b;
+  --color-st-needinfo: #ef4444;
+  --color-st-todo: #3b82f6;
+  --color-st-inprogress: #6366f1;
+  --color-st-readytest: #0891b2;
+  --color-st-testfail: #dc2626;
+  --color-st-testok: #22c55e;
+  --color-st-done: #15803d;
+}
+
+@layer base {
+  html {
+    @apply bg-slate-50 text-slate-800 antialiased;
+  }
+  html.dark {
+    @apply bg-brand-950 text-slate-100;
+  }
+}

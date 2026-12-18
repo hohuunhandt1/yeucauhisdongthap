@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <?!= include('Styles'); ?>
+  </head>
+  <body>
+    <div id="app">
+      <div class="boot-loading">Đang tải…</div>
+    </div>
+    <script>
+      window.BOOT = <?!= bootJson ?>;
+      // Hiện lỗi lên màn hình (không phải mở console) để dễ báo lỗi.
+      window.showFatal = function (msg) {
+        var box = document.getElementById('fatal');
+        if (!box) {
+          box = document.createElement('pre');
+          box.id = 'fatal';
+          box.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;max-height:40vh;overflow:auto;margin:0;padding:10px 12px;' +
+            'background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;border-radius:8px;font:12px/1.5 Consolas,monospace;white-space:pre-wrap;z-index:9999';
+          document.body.appendChild(box);
+        }
+        box.textContent += (box.textContent ? '\n' : 'Lỗi giao diện (chụp màn hình gửi Team Lead):\n') + msg;
+      };
+      window.addEventListener('error', function (e) {
+        window.showFatal((e.message || 'Lỗi') + (e.filename ? ' @ ' + e.filename + ':' + e.lineno : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason; window.showFatal('Promise: ' + ((r && (r.message || r.code)) || String(r)));
+      });
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.4.38/dist/vue.global.prod.js"></script>
+    <script>if (!window.Vue) window.showFatal('Không tải được thư viện Vue từ cdn.jsdelivr.net (mạng/tường lửa chặn?).');</script>
+    <?!= include('App.js'); ?>
+  </body>
+</html>

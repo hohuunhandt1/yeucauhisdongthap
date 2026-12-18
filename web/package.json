@@ -1,0 +1,31 @@
+{
+  "name": "yeucauhisdongthap-web",
+  "private": true,
+  "version": "1.0.0-tuan0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc -b"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "@tanstack/vue-query": "^5.108.8",
+    "clsx": "^2.1.1",
+    "pinia": "^4.1.1",
+    "tailwind-merge": "^3.7.3",
+    "vue": "^3.5.48",
+    "vue-router": "^5.7.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/tsconfig": "^0.9.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.3"
+  }
+}

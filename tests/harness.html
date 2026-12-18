@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>Kiểm thử server – tuần 1</title>
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; }
+    .ok { color: #15803d; } .fail { color: #b91c1c; font-weight: bold; }
+    pre { white-space: pre-wrap; color: #b91c1c; margin: 2px 0 8px 20px; }
+  </style>
+</head>
+<body>
+  <h1>Kiểm thử server (src/*.gs + dịch vụ giả lập)</h1>
+  <div id="summary"></div>
+  <ol id="list"></ol>
+
+  <script src="mocks.js"></script>
+  <script src="../src/Config.gs"></script>
+  <script src="../src/Utils.gs"></script>
+  <script src="../src/Repo.gs"></script>
+  <script src="../src/Setup.gs"></script>
+  <script src="../src/Mailer.gs"></script>
+  <script src="../src/Auth.gs"></script>
+  <script src="../src/UserService.gs"></script>
+  <script src="../src/TaskService.gs"></script>
+  <script src="../src/WorkTime.gs"></script>
+  <script src="../src/WorkflowService.gs"></script>
+  <script src="../src/NotifyService.gs"></script>
+  <script src="../src/ReportService.gs"></script>
+  <script src="../src/AdminService.gs"></script>
+  <script src="../src/Migration.gs"></script>
+  <script src="../src/OpsService.gs"></script>
+  <script src="../src/FeedbackService.gs"></script>
+  <script src="../src/TelegramService.gs"></script>
+  <script src="../src/ExportService.gs"></script>
+  <script src="../src/ArchiveService.gs"></script>
+  <script src="../src/LoadTest.gs"></script>
+  <script src="../src/Code.gs"></script>
+  <script src="server-tests.js"></script>
+  <script src="task-tests.js"></script>
+  <script src="workflow-tests.js"></script>
+  <script src="week4-tests.js"></script>
+  <script src="week5-tests.js"></script>
+  <script src="week6-tests.js"></script>
+  <script src="perf-tests.js"></script>
+  <script>
+    (function () {
+      const res = window.__testResults || [{ name: 'Không chạy được bộ kiểm thử (lỗi nạp file?)', ok: false }];
+      const fail = res.filter(function (r) { return !r.ok; }).length;
+      document.getElementById('summary').innerHTML = '<b class="' + (fail ? 'fail' : 'ok') + '">' +
+        (res.length - fail) + '/' + res.length + ' kiểm thử đạt</b>';
+      const ol = document.getElementById('list');
+      res.forEach(function (r) {
+        const li = document.createElement('li');
+        li.className = r.ok ? 'ok' : 'fail';
+        li.textContent = (r.ok ? '✔ ' : '✘ ') + r.name;
+        if (r.detail) { const p = document.createElement('pre'); p.textContent = r.detail; li.appendChild(p); }
+        ol.appendChild(li);
+      });
+      document.title = (fail ? 'FAIL ' : 'PASS ') + (res.length - fail) + '/' + res.length;
+    })();
+  </script>
+</body>
+</html>

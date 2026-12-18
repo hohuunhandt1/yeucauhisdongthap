@@ -1,0 +1,148 @@
+# Hướng dẫn Tuần 0: thiết lập tài khoản và dịch vụ
+
+**Người thực hiện:** Team Lead, đăng nhập bằng **Gmail của Team Lead** ở mọi bước.
+**Thời gian:** khoảng 1–2 giờ.
+**Đã có sẵn trên máy:** thư mục `web/` (khung web Vue 3, build được), `.github/workflows/` (CI, keepalive), `supabase/`.
+
+> 🔒 **Quy tắc bí mật.** Không dán vào chat các thông tin sau: **mật khẩu DB Supabase**, khóa **`service_role` / secret key**, **App Password Gmail**, **Client Secret Google**. Bạn tự nhập chúng thẳng vào trang Supabase/Cloudflare/GitHub. Chỉ **Project URL** và khóa **anon / publishable** là công khai, được ghi vào file `web/.env.local` trên máy.
+
+Thứ tự đề xuất: 1 → 2 → 3 → 4 → 5 → 6 → 7. Bước 5 (Google) có thể để sang Tuần 2 nếu thiếu thời gian.
+
+---
+
+## 1. Cài Git trên máy
+
+Máy hiện **chưa có Git** (cần để đưa code lên GitHub). Mở PowerShell và chạy:
+
+```powershell
+winget install --id Git.Git -e
+```
+
+Tùy chọn, nếu thích thao tác bằng giao diện:
+
+```powershell
+winget install --id GitHub.GitHubDesktop -e
+```
+
+Cài xong, **đóng và mở lại** Claude/PowerShell, rồi báo tôi. Tôi sẽ khởi tạo repo và tạo commit đầu tiên trên máy.
+
+## 2. GitHub: tạo repo riêng tư
+
+1. Vào https://github.com, đăng nhập (hoặc đăng ký) bằng Gmail Team Lead.
+2. **New repository**:
+   - Repository name: `yeucauhisdongthap`
+   - Chọn **Private**
+   - **Không** tích README / .gitignore / license (repo trống)
+3. Bấm **Create repository**, rồi gửi tôi **địa chỉ repo** (dạng `https://github.com/<tên>/yeucauhisdongthap`). Tôi sẽ đẩy code lên. Lần đầu đẩy, Git mở trình duyệt để bạn đăng nhập GitHub (Git Credential Manager); bạn tự đăng nhập.
+
+> File Excel `Xử lý lỗi phiếu in, báo cáo OS DTP.xlsx` và mọi file `.env` đã được chặn trong `.gitignore`, sẽ **không** lên GitHub.
+
+## 3. Supabase: tạo 2 project
+
+1. Vào https://supabase.com → **Start your project** → đăng nhập bằng GitHub (vừa tạo) hoặc Gmail Team Lead.
+2. Tạo Organization (gói **Free**), tên ví dụ `HIS L2 Dong Thap`.
+3. Tạo **2 project** (gói Free cho phép tối đa 2):
+
+| Project | Name | Region |
+|---|---|---|
+| Thử nghiệm | `yeucauhisdongthap-staging` | **Southeast Asia (Singapore)** |
+| Chính thức | `yeucauhisdongthap-prod` | **Southeast Asia (Singapore)** |
+
+   - **Database Password:** bấm *Generate*, lưu vào trình quản lý mật khẩu. **Không gửi cho tôi.**
+4. Với project **staging**: vào **Project Settings → API Keys** (hoặc *Data API*), lấy:
+   - **Project URL** (`https://xxxx.supabase.co`)
+   - Khóa **anon** (hoặc **publishable**, dạng `sb_publishable_…`). **Không** lấy `service_role` / secret.
+5. Trên máy, chép `web/.env.example` thành `web/.env.local` rồi điền 2 giá trị đó:
+
+```powershell
+Copy-Item web\.env.example web\.env.local
+```
+
+   Mở `web/.env.local`, điền `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, để `VITE_APP_ENV=local`. Báo tôi khi xong: tôi chạy thử, trang Tuần 0 sẽ hiện chấm xanh "Kết nối Supabase thành công".
+
+## 4. Gmail: App Password cho SMTP
+
+1. Gmail Team Lead phải bật **Xác minh 2 bước**: https://myaccount.google.com/security
+2. Tạo App Password: https://myaccount.google.com/apppasswords → tên `Supabase SMTP` → Google hiện mã 16 ký tự.
+3. Nhập **thẳng** vào Supabase, làm cho **cả 2 project**: **Authentication → Emails → SMTP Settings** → *Enable custom SMTP*:
+
+| Trường | Giá trị |
+|---|---|
+| Sender email | Gmail Team Lead |
+| Sender name | `Quản lý yêu cầu HIS - Đồng Tháp` |
+| Host | `smtp.gmail.com` |
+| Port | `465` |
+| Username | Gmail Team Lead |
+| Password | App Password 16 ký tự (bỏ dấu cách) |
+
+4. Bấm **Save**. Mẫu nội dung email (OTP, mời, đặt lại mật khẩu) bằng tiếng Việt tôi sẽ soạn ở Tuần 2.
+
+## 5. Google Cloud: OAuth Client cho "Đăng nhập bằng Google"
+
+1. Vào https://console.cloud.google.com bằng Gmail Team Lead → tạo project `yeucauhisdongthap` (không cần gắn thẻ thanh toán).
+2. **Google Auth Platform → Branding** (tên cũ: *OAuth consent screen*):
+   - App name `Quản lý yêu cầu HIS - Đồng Tháp`, support email = Gmail Team Lead
+   - Audience: **External**
+   - Data access: chỉ các scope `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`
+   - Bấm **Publish app** (chuyển sang *In production*). Với 3 scope cơ bản này, Google **không** yêu cầu thẩm định.
+3. **Clients → Create client** → loại **Web application**, tên `Supabase`:
+   - **Authorized JavaScript origins:** `https://yeucauhisdongthap.pages.dev` và `http://localhost:5173`
+   - **Authorized redirect URIs:** `https://<ref-staging>.supabase.co/auth/v1/callback` và `https://<ref-prod>.supabase.co/auth/v1/callback`
+     (`<ref>` là phần đầu Project URL của từng project)
+4. Google hiện **Client ID** và **Client Secret**. Nhập **thẳng** vào Supabase, cả 2 project: **Authentication → Sign In / Providers → Google** → Enable → dán Client ID, Client Secret → Save.
+
+## 6. Cloudflare Pages: kết nối repo
+
+Làm **sau** khi tôi đã đẩy code lên GitHub (bước 2).
+
+1. Vào https://dash.cloudflare.com, đăng ký/đăng nhập bằng Gmail Team Lead (gói Free).
+2. **Workers & Pages → Create → Pages → Connect to Git** → cho phép Cloudflare truy cập repo `yeucauhisdongthap`.
+3. Cấu hình build:
+
+| Trường | Giá trị |
+|---|---|
+| Project name | `yeucauhisdongthap` (sẽ thành `yeucauhisdongthap.pages.dev`) |
+| Production branch | `main` |
+| Framework preset | `Vue` (hoặc None) |
+| Build command | `npm run build` |
+| Build output directory | `dist` |
+| Root directory (Advanced) | `web` |
+
+4. **Environment variables:**
+
+| Biến | Production | Preview |
+|---|---|---|
+| `NODE_VERSION` | `22` | `22` |
+| `VITE_SUPABASE_URL` | URL project **prod** | URL project **staging** |
+| `VITE_SUPABASE_ANON_KEY` | khóa anon **prod** | khóa anon **staging** |
+| `VITE_APP_ENV` | `prod` | `staging` |
+
+5. **Save and Deploy**. Nếu Cloudflare báo tên `yeucauhisdongthap` đã có người dùng, báo tôi trước khi chọn tên khác (phải sửa lại OAuth và tài liệu).
+
+## 7. GitHub Secrets cho job giữ Supabase hoạt động
+
+Repo GitHub → **Settings → Secrets and variables → Actions → New repository secret**, tạo 4 secret:
+
+- `SUPABASE_URL_PROD`, `SUPABASE_ANON_KEY_PROD`
+- `SUPABASE_URL_STAGING`, `SUPABASE_ANON_KEY_STAGING`
+
+Job `Supabase keepalive` chạy 8h17 sáng mỗi ngày. Chạy thử ngay: tab **Actions → Supabase keepalive → Run workflow**.
+
+## 8. Kiểm tra mạng tại bệnh viện
+
+Nhờ 1–2 BA, mỗi người ở một đơn vị (nên chọn BVĐK Tỉnh và 1 TTYT), mở trên **máy tính nội bộ** và **điện thoại 4G**:
+- `https://yeucauhisdongthap.pages.dev`: trang có thanh xanh, mục "Kết nối Supabase thành công" có chấm xanh.
+
+Nếu bị chặn, chụp màn hình gửi tôi để chọn phương án dự phòng.
+
+---
+
+## Kết thúc Tuần 0 khi
+
+- [ ] Git đã cài, code nằm trên repo GitHub riêng tư
+- [ ] 2 project Supabase (Singapore), `web/.env.local` đã điền staging
+- [ ] SMTP Gmail đã cấu hình ở cả 2 project
+- [ ] OAuth Google đã nhập vào Supabase (hoặc dời sang Tuần 2)
+- [ ] `https://yeucauhisdongthap.pages.dev` mở được, chấm xanh Supabase
+- [ ] Keepalive chạy thử thành công
+- [ ] Đã kiểm tra mạng tại ít nhất 1 đơn vị

@@ -1,0 +1,24 @@
+# Node / build
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Bí mật – KHÔNG đưa lên Git
+.env
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/
+
+# Dữ liệu nghiệp vụ có thể chứa thông tin bệnh nhân / nội bộ – chỉ giữ trên máy
+*.xlsx
+*.xls
+*.csv
+scripts/output/
+backups/
+
+# Công cụ
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

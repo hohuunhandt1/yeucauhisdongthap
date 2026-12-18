@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thử giao diện (giả lập)</title>
+  <script>
+    // Nạp Styles.html (dạng <style>…</style>) vào <head> giống include() của Apps Script.
+    fetch('../src/Styles.html').then(function (r) { return r.text(); })
+      .then(function (t) { document.head.insertAdjacentHTML('beforeend', t); });
+  </script>
+  <style>
+    #mailbox { position: fixed; left: 10px; bottom: 10px; z-index: 99; background: #fffbeb; border: 1px solid #f59e0b;
+      border-radius: 8px; padding: 8px 10px; font: 12px/1.4 Segoe UI, Arial; max-width: 360px; }
+  </style>
+</head>
+<body>
+  <div id="app"><div class="boot-loading">Đang tải…</div></div>
+  <div id="mailbox">Hộp thư giả lập: (trống)</div>
+
+  <script src="mocks.js"></script>
+  <script src="../src/Config.gs"></script>
+  <script src="../src/Utils.gs"></script>
+  <script src="../src/Repo.gs"></script>
+  <script src="../src/Setup.gs"></script>
+  <script src="../src/Mailer.gs"></script>
+  <script src="../src/Auth.gs"></script>
+  <script src="../src/UserService.gs"></script>
+  <script src="../src/TaskService.gs"></script>
+  <script src="../src/WorkTime.gs"></script>
+  <script src="../src/WorkflowService.gs"></script>
+  <script src="../src/NotifyService.gs"></script>
+  <script src="../src/ReportService.gs"></script>
+  <script src="../src/AdminService.gs"></script>
+  <script src="../src/Migration.gs"></script>
+  <script src="../src/OpsService.gs"></script>
+  <script src="../src/FeedbackService.gs"></script>
+  <script src="../src/TelegramService.gs"></script>
+  <script src="../src/ExportService.gs"></script>
+  <script src="../src/ArchiveService.gs"></script>
+  <script src="../src/LoadTest.gs"></script>
+  <script src="../src/Code.gs"></script>
+  <script>
+    // Dựng dữ liệu: setup + vài thành viên mẫu
+    setup();
+    (function seed() {
+      const lead = UserService.findByEmail('owner@gmail.com');
+      UserService.invite(lead, { name: 'Trần Minh (BA)', email: 'ba.minh@gmail.com', role: 'BA' });
+      UserService.invite(lead, { name: 'Lê Trường (DEV)', email: 'dev.truong@gmail.com', role: 'DEV' });
+      // Task mẫu (trừ kịch bản mời, cần BA ở trạng thái "Đã mời")
+      if (new URLSearchParams(location.search).get('scenario') === 'invite') return;
+      ['ba.minh@gmail.com', 'dev.truong@gmail.com'].forEach(function (e) {
+        const u = UserService.findByEmail(e); Repo.update(SHEETS.USERS, u._row, { status: 'ACTIVE' });
+      });
+      const ba = UserService.findByEmail('ba.minh@gmail.com');
+      const dev = UserService.findByEmail('dev.truong@gmail.com');
+      const desc = 'Tình huống phát sinh:\nIn ra bị lệch cột.\n\nMong muốn:\nĐúng mẫu của Sở Y tế.';
+      const DEV = 'dev.truong@gmail.com';
+      const go = function (actor, id, to, extra) { WorkflowService.transition(actor, Object.assign({ id: id, to: to }, extra || {})); };
+      /** Lùi mốc vào trạng thái hiện tại N ngày (để thấy số giờ, cảnh báo quá hạn). */
+      const back = function (id, days) {
+        const ls = Repo.find(SHEETS.STATUS_LOG, function (l) { return l.task_id === id; });
+        Repo.update(SHEETS.STATUS_LOG, ls[ls.length - 1]._row, { at: new Date(Date.now() - days * 86400000) });
+      };
+      const mk = function (actor, p) { return TaskService.create(actor, Object.assign({ description: desc }, p)).id; };
+      const appr = { assignee: DEV, priority: 'HIGH', dueDate: '2026-12-24' };
+
+      const t1 = mk(ba, { title: 'Sửa phiếu in Bảng kê 6556 – thêm cột mã thẻ BHYT', type: 'LIST', module: 'Tài chính - Viện phí', unitCodes: ['BVDKT', 'BVSD'], rptCode: 'BK6556.jrxml' });
+      go(ba, t1, 'TODO', appr); back(t1, 2); go(dev, t1, 'IN_PROGRESS');
+      const t2 = mk(ba, { title: 'Báo cáo thuốc theo TT22 lệch số lượng tồn', type: 'REPORT', module: 'Dược - Vật tư', unitCodes: ['TTYT_LV'] });
+      go(ba, t2, 'TODO', { assignee: DEV, priority: 'URGENT', dueDate: '2026-12-10' }); back(t2, 8);
+      const t3 = mk(ba, { title: 'Phiếu chỉ định CĐHA in thiếu chẩn đoán phụ', type: 'PRINT', module: 'Chẩn đoán hình ảnh', unitCodes: ['BVHN'] });
+      go(ba, t3, 'PENDING_APPROVAL');
+      const t4 = mk(lead, { title: 'Mẫu bệnh án ngoại trú YHCT cập nhật theo QĐ mới', type: 'EMR', module: 'Khám ngoại trú', unitCodes: ['BVYHCT'] });
+      go(lead, t4, 'TODO', Object.assign({}, appr, { priority: 'LOW' })); go(dev, t4, 'IN_PROGRESS');
+      go(dev, t4, 'READY_TEST', { rptCode: 'BA_NGOAITRU_YHCT', menuPath: 'Khám bệnh → Bệnh án' }); back(t4, 3);
+      const t5 = mk(ba, { title: 'Phiếu thu tạm ứng in thiếu số tiền bằng chữ', type: 'PRINT', module: 'Tài chính - Viện phí', unitCodes: ['BVSD'] });
+      go(ba, t5, 'TODO', appr); go(dev, t5, 'IN_PROGRESS'); go(dev, t5, 'READY_TEST', { rptCode: 'PT_TAMUNG', menuPath: 'Viện phí → Tạm ứng' });
+      go(ba, t5, 'TEST_OK');
+      for (let i = 1; i <= 12; i++) {
+        const id = mk(ba, { title: 'Báo cáo mẫu số ' + i + ' cho TTYT Tam Nông', type: 'REPORT', unitCodes: ['TTYT_TN'] });
+        go(ba, id, 'TODO', { assignee: DEV, priority: ['LOW', 'MEDIUM', 'HIGH'][i % 3], dueDate: '2027-01-15' });
+        if (i % 4 === 0) { go(dev, id, 'IN_PROGRESS'); go(dev, id, 'READY_TEST', { rptCode: 'BC' + i, menuPath: 'Báo cáo' }); go(ba, id, 'TEST_OK'); go(lead, id, 'DONE'); }
+      }
+      mk(ba, { title: 'Nháp: phiếu xuất kho thuốc', type: 'PRINT', unitCodes: ['BVTT'] });
+      Repo.insert(SHEETS.HOLIDAYS, { date: parseDay('2027-01-01'), name: 'Tết Dương lịch' });
+
+      // Task chuyển từ Excel (tuần 4): dùng hàm migration với 1 dòng dữ liệu cũ.
+      const h = ['BVĐ', 'Nội dung', 'Chi tiết', 'Ưu tiên', 'Đơn vị', 'Trạng thái', 'Người tạo', 'Ngày tạo', 'Người thực hiện', 'Ngày HT', 'Ghi chú', 'Hình kèm theo', 'RPT Code'];
+      const row = ['', 'Báo cáo tổng hợp thu - chi bệnh nhân nội trú', 'Tình huống phát sinh: ...', '', 'Trung tâm Y tế khu vực Sa Đéc 2',
+        'Kiểm tra chưa OK', 'Minh', '09/12/2025', 'Trường', '', '05/02/2026: Chưa thấy thông tin report để kiểm tra\n18/05/2026:\nKiểm tra chưa đúng: cột ngày ra',
+        'https://docs.google.com/spreadsheets/d/1R0hqkopkGYTdyEvwK9j0_2kYJI/edit', ''];
+      const users = {}; Repo.all(SHEETS.USERS).forEach(function (u) { users[u.email] = u; });
+      const b = Migration._core.buildTask(row, h, { key: 'Đang xử lý!2', dups: [], unitCodes: 'TTYT_SD2' },
+        { lead: 'owner@gmail.com', people: { minh: 'ba.minh@gmail.com', truong: DEV }, users: users, unitCodes: Repo.all(SHEETS.UNITS).map(function (u) { return u.code; }), now: new Date() });
+      const lid = TaskService._i.nextId();
+      Repo.insert(SHEETS.TASKS, Object.assign({ id: lid }, b.task));
+      Repo.insert(SHEETS.STATUS_LOG, { id: 'Sm1', task_id: lid, from_status: 'MIGRATED', to_status: b.task.status, by: 'owner@gmail.com', at: new Date(), actor_role: 'LEAD', assignee_at_time: DEV, duration_in_from_hours: 0, note: 'MIGRATION' });
+      b.comments.forEach(function (c, i) { Repo.insert(SHEETS.COMMENTS, { id: 'Cm' + i, task_id: lid, author: 'owner@gmail.com', created_at: c.at, body: c.body, kind: 'LEGACY', is_deleted: 'N' }); });
+      b.attachments.forEach(function (a, i) { Repo.insert(SHEETS.ATTACHMENTS, { id: 'Fm' + i, task_id: lid, drive_file_id: '', name: a.name, mime: 'text/uri-list', url: a.url, by: 'owner@gmail.com', at: new Date(), is_deleted: 'N' }); });
+      Repo.insert(SHEETS.HISTORY, { id: 'Hm1', task_id: lid, field: '_migrated', old_value: '', new_value: 'Đang xử lý!2', by: 'owner@gmail.com', at: new Date() });
+
+      // ?tg=1: cài sẵn bot Telegram giả lập (tuần 6). Link t.me không mở thật – ghi vào window.__opened.
+      if (new URLSearchParams(location.search).get('tg')) {
+        __tg.token = '123456789:AAEabcdefghijklmnopqrstuvwxyz0123456';
+        TelegramService.setToken(lead, __tg.token);
+      }
+    })();
+    window.__opened = [];
+    window.open = function (url) { window.__opened.push(url); return null; };
+    /** Giả lập người dùng bấm Start trong Telegram với mã trong link vừa mở. */
+    window.__pressStart = function (chat) {
+      const code = /start=([a-f0-9]+)/.exec(window.__opened[window.__opened.length - 1])[1];
+      __tg.updates.push({ update_id: 1000 + __tg.updates.length, message: { chat: { id: chat, type: 'private' }, text: '/start ' + code } });
+    };
+
+    // Giả lập google.script.run (bất đồng bộ như thật) và google.script.history
+    window.google = { script: {
+      history: { replace: function () {} },
+      run: (function () {
+        function make(ok, fail) {
+          return {
+            withSuccessHandler: function (f) { return make(f, fail); },
+            withFailureHandler: function (f) { return make(ok, f); },
+            api: function (json) {
+              setTimeout(function () {
+                try { const r = api(json); ok && ok(r); } catch (e) { fail && fail(e); }
+                renderMailbox();
+              }, 150);
+            },
+          };
+        }
+        return make(null, null);
+      })(),
+    } };
+    function renderMailbox() {
+      const m = __outbox[__outbox.length - 1];
+      if (!m) return;
+      const otp = m.subject.indexOf('Mã đăng nhập') === 0 ? /(\d{6})/.exec(m.body) : null;
+      const inv = /invite=([a-f0-9]{64})/.exec(m.body);
+      document.getElementById('mailbox').innerHTML = '<b>Thư mới nhất</b> → ' + m.to + '<br>' + m.subject +
+        (inv ? '<br><a href="?invite=' + inv[1] + '">Mở link mời</a>' : '') + (otp ? '<br>OTP: <b id="otp-code">' + otp[1] + '</b>' : '');
+    }
+    renderMailbox();
+    const qs = new URLSearchParams(location.search);
+    let inviteParam = isHexToken(qs.get('invite')) ? qs.get('invite') : '';
+    // ?scenario=invite: mở thẳng link mời của BA mẫu (dữ liệu giả lập mất khi tải lại trang nên không dùng link cũ được)
+    if (qs.get('scenario') === 'invite') {
+      const mail = __outbox.filter(function (m) { return m.to === 'ba.minh@gmail.com'; }).pop();
+      inviteParam = /invite=([a-f0-9]{64})/.exec(mail.body)[1];
+    }
+    // ?as=email: đăng nhập sẵn bằng OTP giả lập để thử nhanh.
+    if (qs.get('as')) {
+      const em = qs.get('as');
+      api(JSON.stringify({ action: 'auth.requestOtp', payload: { email: em } }));
+      const code = /(\d{6})/.exec(__outbox[__outbox.length - 1].body)[1];
+      const r = JSON.parse(api(JSON.stringify({ action: 'auth.verifyOtp', payload: { email: em, code: code, ua: 'ui' } })));
+      localStorage.setItem('dtp_task_token', r.data.token);
+    } else {
+      localStorage.removeItem('dtp_task_token');
+    }
+    window.BOOT = { appName: APP.NAME, version: APP.VERSION, invite: inviteParam, task: qs.get('task') || '' };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/vue@3.4.38/dist/vue.global.prod.js"></script>
+  <script>
+    // App.js.html là thẻ <script> dùng trong HtmlService: lấy phần JS bên trong rồi chạy.
+    fetch('../src/App.js.html').then(function (r) { return r.text(); }).then(function (html) {
+      const m = /<script>([\s\S]*)<\/script>\s*$/.exec(html);
+      const s = document.createElement('script');
+      s.textContent = m[1];
+      document.body.appendChild(s);
+    });
+  </script>
+</body>
+</html>

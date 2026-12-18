@@ -1,0 +1,2062 @@
+<script>
+/* global Vue, google, BOOT */
+(function () {
+  'use strict';
+  const { createApp, ref, reactive, computed, onMounted } = Vue;
+
+  // ---------- Lưu token phiên ----------
+  const TOKEN_KEY = 'dtp_task_token';
+  const memoryStore = {};
+  const tokenStore = {
+    get() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return memoryStore[TOKEN_KEY] || ''; } },
+    set(v) { try { localStorage.setItem(TOKEN_KEY, v); } catch (e) { memoryStore[TOKEN_KEY] = v; } },
+    clear() { try { localStorage.removeItem(TOKEN_KEY); } catch (e) { delete memoryStore[TOKEN_KEY]; } },
+  };
+
+  // ---------- Gọi server ----------
+  const authListeners = [];
+  function api(action, payload) {
+    return new Promise(function (resolve, reject) {
+      // Máy chủ không phản hồi sau 60 giây thì báo lỗi thay vì treo "Đang tải…".
+      const timer = setTimeout(function () {
+        if (window.showFatal) window.showFatal('Máy chủ không phản hồi sau 60 giây: ' + action);
+        reject({ code: 'TIMEOUT', message: 'Máy chủ không phản hồi, vui lòng tải lại trang.' });
+      }, 60000);
+      google.script.run
+        .withSuccessHandler(function (raw) {
+          clearTimeout(timer);
+          let res;
+          try { res = JSON.parse(raw); } catch (e) { reject({ code: 'BAD_RESPONSE', message: 'Phản hồi không hợp lệ từ máy chủ.' }); return; }
+          if (res.ok) { resolve(res.data); return; }
+          if (res.error && res.error.code === 'AUTH') authListeners.forEach(function (fn) { fn(); });
+          reject(res.error || { code: 'UNKNOWN', message: 'Lỗi không xác định.' });
+        })
+        .withFailureHandler(function (err) {
+          clearTimeout(timer);
+          if (window.showFatal) window.showFatal('google.script.run lỗi (' + action + '): ' + ((err && err.message) || err));
+          reject({ code: 'NETWORK', message: 'Không kết nối được máy chủ: ' + ((err && err.message) || err) });
+        })
+        .api(JSON.stringify({ action: action, token: tokenStore.get(), payload: payload || {} }));
+    }).then(function (d) {
+      // Vừa thay đổi dữ liệu → bỏ các màn hình đã lưu để lần mở sau không hiện số liệu cũ.
+      if (!READ_ACTIONS[action]) viewCache.clear();
+      return d;
+    });
+  }
+
+  // ---------- Lưu tạm màn hình đã xem (hiện ngay khi mở lại, rồi cập nhật ngầm) ----------
+  const READ_ACTIONS = { 'auth.me': 1, 'tasks.list': 1, 'tasks.get': 1, 'tasks.board': 1, 'report.dashboard': 1, 'report.time': 1,
+    'users.list': 1, 'admin.get': 1, 'feedback.list': 1, 'files.get': 1, 'me.digestPreview': 1, 'telegram.check': 1,
+    'invite.info': 1, 'auth.requestOtp': 1 };
+  const VIEW_KEY = 'dtp_view_cache';
+  const viewCache = (function () {
+    let mem = {};
+    try { mem = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') || {}; } catch (e) { mem = {}; }
+    function save() {
+      const keys = Object.keys(mem).sort(function (a, b) { return mem[b].at - mem[a].at; }).slice(0, 25);
+      const out = {};
+      keys.forEach(function (k) { out[k] = mem[k]; });
+      mem = out;
+      try { localStorage.setItem(VIEW_KEY, JSON.stringify(out)); } catch (e) { /* đầy bộ nhớ: chỉ giữ trong phiên */ }
+    }
+    return {
+      get: function (k) { return mem[k] ? mem[k].d : null; },
+      set: function (k, d) { mem[k] = { d: d, at: Date.now() }; save(); },
+      clear: function () { mem = {}; try { localStorage.removeItem(VIEW_KEY); } catch (e) { /* bỏ qua */ } },
+    };
+  })();
+  /** Gọi lệnh đọc: có bản lần trước thì onData(bản cũ) ngay, rồi onData(bản mới) khi server trả về. */
+  function apiCached(action, payload, onData) {
+    const key = action + '|' + JSON.stringify(payload || {});
+    const old = viewCache.get(key);
+    if (old) onData(old, true);
+    return api(action, payload).then(function (d) { viewCache.set(key, d); onData(d, false); return d; });
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  const STATUS_LABELS = { ACTIVE: 'Đang hoạt động', INVITED: 'Đã mời', LOCKED: 'Đã khóa', REVOKED: 'Đã thu hồi' };
+
+  // ---------- Thông báo nhanh ----------
+  const toast = reactive({ text: '', err: false, timer: null });
+  function showToast(text, err) {
+    toast.text = text; toast.err = !!err;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { toast.text = ''; }, err ? 6000 : 3500);
+  }
+
+  // ---------- Màn hình đăng nhập / nhận lời mời ----------
+  const LoginView = {
+    props: ['inviteToken'],
+    emits: ['logged-in'],
+    setup(props, { emit }) {
+      const step = ref('email');
+      const email = ref('');
+      const code = ref('');
+      const name = ref('');
+      const invite = ref(null);
+      const inviteError = ref('');
+      const loading = ref(false);
+      const error = ref('');
+      const info = ref('');
+
+      onMounted(function () {
+        if (!props.inviteToken) return;
+        loading.value = true;
+        api('invite.info', { token: props.inviteToken })
+          .then(function (d) { invite.value = d; email.value = d.email; name.value = d.name; })
+          .catch(function (e) { inviteError.value = e.message; })
+          .finally(function () { loading.value = false; });
+      });
+
+      function requestOtp() {
+        error.value = ''; info.value = '';
+        if (!email.value.trim()) { error.value = 'Vui lòng nhập email.'; return; }
+        loading.value = true;
+        api('auth.requestOtp', { email: email.value })
+          .then(function (d) { info.value = d.message; step.value = 'otp'; code.value = ''; })
+          .catch(function (e) { error.value = e.message; })
+          .finally(function () { loading.value = false; });
+      }
+
+      function verify() {
+        error.value = '';
+        loading.value = true;
+        api('auth.verifyOtp', { email: email.value, code: code.value, ua: navigator.userAgent })
+          .then(function (d) {
+            tokenStore.set(d.token);
+            const wantName = name.value.trim();
+            if (invite.value && wantName && wantName !== d.user.name) {
+              return api('me.update', { name: wantName }).then(function (u) { d.user = u; return d; });
+            }
+            return d;
+          })
+          .then(function (d) { emit('logged-in', d.user); })
+          .catch(function (e) { error.value = e.message; })
+          .finally(function () { loading.value = false; });
+      }
+
+      return { step, email, code, name, invite, inviteError, loading, error, info, requestOtp, verify, appName: BOOT.appName };
+    },
+    template: `
+      <div class="auth-wrap"><div class="auth-card">
+        <h1>{{ appName }}</h1>
+        <p class="hint">Quản lý yêu cầu chỉnh sửa phiếu in, báo cáo HIS</p>
+
+        <div v-if="inviteError" class="error">{{ inviteError }}</div>
+        <div v-if="invite" class="invite-box">
+          Bạn được mời tham gia với vai trò <b>{{ invite.roleLabel }}</b>.
+        </div>
+
+        <form v-if="step === 'email'" @submit.prevent="requestOtp">
+          <template v-if="invite">
+            <label for="nm">Tên hiển thị</label>
+            <input id="nm" v-model="name" maxlength="80" autocomplete="name">
+          </template>
+          <label for="em">Email</label>
+          <input id="em" v-model="email" type="email" autocomplete="email" :readonly="!!invite" placeholder="ten@gmail.com">
+          <div v-if="error" class="error">{{ error }}</div>
+          <div class="actions">
+            <button class="primary" type="submit" :disabled="loading">{{ loading ? 'Đang gửi…' : 'Nhận mã đăng nhập' }}</button>
+          </div>
+          <p class="hint">Mã gồm 6 chữ số sẽ được gửi về email của bạn.</p>
+        </form>
+
+        <form v-else @submit.prevent="verify">
+          <div v-if="info" class="success">{{ info }}</div>
+          <label for="otp">Mã đăng nhập (gửi tới {{ email }})</label>
+          <input id="otp" class="otp-input" v-model="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
+          <div v-if="error" class="error">{{ error }}</div>
+          <div class="actions">
+            <button type="button" class="link" @click="step = 'email'; error = ''">← Đổi email</button>
+            <button class="primary" type="submit" :disabled="loading || code.length !== 6">{{ loading ? 'Đang kiểm tra…' : 'Đăng nhập' }}</button>
+          </div>
+          <p class="hint">Không thấy email? Kiểm tra thư mục Spam, hoặc <button type="button" class="link" @click="requestOtp" :disabled="loading">gửi lại mã</button>.</p>
+        </form>
+      </div></div>`,
+  };
+
+  // ---------- Trang chủ (tạm, các trang task làm ở tuần 2–3) ----------
+  const HomeView = {
+    props: ['user', 'catalog'],
+    emits: ['go', 'create'],
+    template: `
+      <div>
+        <div class="panel">
+          <h3>Xin chào, {{ user.name }}</h3>
+          <p>Bạn đang đăng nhập với vai trò <span class="badge role">{{ user.roleLabel }}</span>.</p>
+          <div class="row-actions">
+            <button class="primary" @click="$emit('create')">+ Tạo yêu cầu</button>
+            <button @click="$emit('go', 'list')">Xem danh sách task</button>
+            <button @click="$emit('go', 'board')">Board Kanban</button>
+            <button v-if="user.role === 'LEAD'" @click="$emit('go', 'queue')">Hàng chờ của tôi</button>
+            <button @click="$emit('go', 'dashboard')">Dashboard</button>
+          </div>
+          <p class="hint">Quy trình: BA tạo nháp → Gửi Team Lead duyệt hoặc Tự duyệt & giao DEV → DEV Thực hiện → Đã xong & upcode → BA Kiểm tra OK / chưa OK → Team Lead Xác nhận hoàn thành.</p>
+        </div>
+        <div class="panel">
+          <h3>Các trạng thái của workflow</h3>
+          <span v-for="s in catalog.statuses" :key="s.code" class="status-chip"><i :style="{ background: s.color }"></i>{{ s.name }}</span>
+        </div>
+        <div class="panel">
+          <h3>Đơn vị ({{ catalog.units.length }})</h3>
+          <span v-for="u in catalog.units" :key="u.code" class="status-chip">{{ u.short }}</span>
+        </div>
+      </div>`,
+  };
+
+  const PlaceholderView = {
+    props: ['title', 'week'],
+    template: `<div class="placeholder">"{{ title }}" sẽ có ở {{ week }}.</div>`,
+  };
+
+  // ---------- Quản lý thành viên (Team Lead) ----------
+  const MembersView = {
+    props: ['user', 'catalog'],
+    setup(props) {
+      const members = ref([]);
+      const loading = ref(false);
+      const busy = ref('');
+      const form = reactive({ name: '', email: '', role: 'BA' });
+      const formError = ref('');
+      const showRevoked = ref(false);
+
+      const visible = computed(function () {
+        return members.value.filter(function (m) { return showRevoked.value || m.status !== 'REVOKED'; });
+      });
+
+      function load() {
+        loading.value = true;
+        api('users.list').then(function (d) { members.value = d; })
+          .catch(function (e) { showToast(e.message, true); })
+          .finally(function () { loading.value = false; });
+      }
+
+      function invite() {
+        formError.value = '';
+        busy.value = 'invite';
+        api('users.invite', { name: form.name, email: form.email, role: form.role })
+          .then(function (m) {
+            showToast('Đã gửi lời mời tới ' + m.email);
+            form.name = ''; form.email = ''; form.role = 'BA';
+            load();
+          })
+          .catch(function (e) { formError.value = e.message; })
+          .finally(function () { busy.value = ''; });
+      }
+
+      function act(action, m, extra, okMsg, confirmMsg) {
+        if (confirmMsg && !window.confirm(confirmMsg)) return;
+        busy.value = action + m.email;
+        api(action, Object.assign({ email: m.email }, extra || {}))
+          .then(function () { showToast(okMsg); load(); })
+          .catch(function (e) { showToast(e.message, true); load(); })
+          .finally(function () { busy.value = ''; });
+      }
+
+      function changeRole(m, ev) {
+        const role = ev.target.value;
+        act('users.update', m, { role: role }, 'Đã đổi vai trò của ' + m.name, 'Đổi vai trò của ' + m.name + ' thành ' + role + '?');
+      }
+
+      function toggleSelfApprove(m, ev) {
+        act('users.update', m, { canSelfApprove: ev.target.checked },
+          ev.target.checked ? 'Đã bật quyền tự duyệt cho ' + m.name : 'Đã tắt quyền tự duyệt của ' + m.name);
+      }
+
+      onMounted(load);
+      return { members, visible, loading, busy, form, formError, showRevoked, invite, act, changeRole, toggleSelfApprove,
+        fmtDate, STATUS_LABELS, me: props.user };
+    },
+    template: `
+      <div>
+        <div class="panel">
+          <h3>Mời thành viên qua Gmail</h3>
+          <form class="grid-form" @submit.prevent="invite">
+            <div><label for="iv-name">Tên</label><input id="iv-name" v-model="form.name" maxlength="80" placeholder="Nguyễn Văn A"></div>
+            <div><label for="iv-email">Email</label><input id="iv-email" v-model="form.email" type="email" placeholder="ten@gmail.com"></div>
+            <div><label for="iv-role">Vai trò</label>
+              <select id="iv-role" v-model="form.role">
+                <option v-for="r in catalog.roles" :key="r.code" :value="r.code">{{ r.label }}</option>
+              </select></div>
+            <div><button class="primary" type="submit" :disabled="busy === 'invite'">{{ busy === 'invite' ? 'Đang gửi…' : 'Gửi lời mời' }}</button></div>
+          </form>
+          <div v-if="formError" class="error">{{ formError }}</div>
+          <p class="hint">Người được mời nhận email có link; khi mở link họ nhập mã OTP gửi về Gmail để kích hoạt tài khoản. Lời mời hết hạn sau 7 ngày.</p>
+        </div>
+
+        <div class="panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <h3 style="margin:0">Thành viên ({{ visible.length }})</h3>
+            <label class="switch"><input type="checkbox" v-model="showRevoked"> Hiện lời mời đã thu hồi</label>
+          </div>
+          <div v-if="loading && !members.length" class="hint">Đang tải…</div>
+          <table v-else>
+            <thead><tr><th>Tên</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th>Tự duyệt</th><th class="hide-sm">Đăng nhập gần nhất</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="m in visible" :key="m.email">
+                <td><b>{{ m.name }}</b><span v-if="m.email === me.email" class="hint"> (bạn)</span></td>
+                <td>{{ m.email }}</td>
+                <td>
+                  <select v-if="m.status === 'ACTIVE' && m.email !== me.email" :value="m.role" @change="changeRole(m, $event)" style="width:auto">
+                    <option value="LEAD">Team Lead</option><option value="BA">BA</option><option value="DEV">DEV</option>
+                  </select>
+                  <span v-else class="badge role">{{ m.roleLabel }}</span>
+                </td>
+                <td>
+                  <span class="badge" :class="m.status">{{ STATUS_LABELS[m.status] || m.status }}</span>
+                  <div v-if="m.status === 'INVITED'" class="hint">{{ m.inviteExpired ? 'Lời mời đã hết hạn' : 'Hết hạn ' + fmtDate(m.inviteExpiresAt) }}</div>
+                </td>
+                <td>
+                  <label v-if="m.role === 'BA' && m.status !== 'REVOKED'" class="switch">
+                    <input type="checkbox" :checked="m.canSelfApprove" @change="toggleSelfApprove(m, $event)"> {{ m.canSelfApprove ? 'Có' : 'Không' }}
+                  </label>
+                  <span v-else class="hint">{{ m.role === 'LEAD' ? 'Có' : '—' }}</span>
+                </td>
+                <td class="hide-sm">{{ fmtDate(m.lastLoginAt) || '—' }}</td>
+                <td><div class="row-actions">
+                  <template v-if="m.status === 'INVITED'">
+                    <button class="small" @click="act('users.resendInvite', m, null, 'Đã gửi lại lời mời')" :disabled="!!busy">Gửi lại</button>
+                    <button class="small danger" @click="act('users.revokeInvite', m, null, 'Đã thu hồi lời mời', 'Thu hồi lời mời của ' + m.email + '?')" :disabled="!!busy">Thu hồi</button>
+                  </template>
+                  <template v-if="m.status === 'REVOKED'">
+                    <button class="small" @click="form.name = m.name; form.email = m.email; form.role = m.role">Mời lại</button>
+                  </template>
+                  <button v-if="m.status === 'ACTIVE' && m.email !== me.email" class="small danger" :disabled="!!busy"
+                    @click="act('users.lock', m, null, 'Đã khóa ' + m.name, 'Khóa tài khoản ' + m.name + '? Người này sẽ bị đăng xuất ngay.')">Khóa</button>
+                  <button v-if="m.status === 'LOCKED'" class="small" :disabled="!!busy" @click="act('users.unlock', m, null, 'Đã mở khóa ' + m.name)">Mở khóa</button>
+                </div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Cài đặt cá nhân ----------
+  const SettingsView = {
+    props: ['user', 'catalog'],
+    emits: ['user-updated', 'logged-out'],
+    setup(props, { emit }) {
+      const name = ref(props.user.name);
+      const events = computed(function () { return (props.catalog && props.catalog.notifyEvents) || []; });
+      const bot = computed(function () { return (props.catalog && props.catalog.telegramBot) || ''; });
+      const chosen = ref((props.user.notifyEvents || []).slice());
+      const instant = ref(!!props.user.notifyEmailInstant);
+      const tg = ref(!!props.user.notifyTelegram);
+      const link = ref(null);
+      const tgBusy = ref(false);
+      function patch(payload, okMsg, undo) {
+        return api('me.update', payload)
+          .then(function (u) { emit('user-updated', u); showToast(okMsg); })
+          .catch(function (e) { if (undo) undo(); showToast(e.message, true); });
+      }
+      function saveEvents() { patch({ notifyEvents: chosen.value.slice() }, 'Đã lưu loại thông báo'); }
+      function allEvents(on) { chosen.value = on ? events.value.map(function (e) { return e.code; }) : []; saveEvents(); }
+      function saveInstant() {
+        patch({ notifyEmailInstant: instant.value }, instant.value ? 'Đã bật email tức thời' : 'Đã tắt email tức thời',
+          function () { instant.value = !instant.value; });
+      }
+      function saveTg() {
+        patch({ notifyTelegram: tg.value }, tg.value ? 'Đã bật thông báo Telegram' : 'Đã tạm tắt thông báo Telegram',
+          function () { tg.value = !tg.value; });
+      }
+      function tgCall(action, after) {
+        tgBusy.value = true;
+        return api(action).then(after).catch(function (e) { showToast(e.message, true); }).finally(function () { tgBusy.value = false; });
+      }
+      function tgStart() { tgCall('telegram.link', function (r) { link.value = r; window.open(r.url, '_blank', 'noopener'); }); }
+      function tgCheck() {
+        tgCall('telegram.check', function (u) {
+          if (u.telegramConnected) { emit('user-updated', u); tg.value = !!u.notifyTelegram; link.value = null; showToast('Đã kết nối Telegram'); }
+          else showToast('Chưa thấy tin nhắn Start từ bạn. Hãy mở bot, bấm Start rồi thử lại sau vài giây.', true);
+        });
+      }
+      function tgTest() { tgCall('telegram.test', function () { showToast('Đã gửi tin thử – hãy xem Telegram'); }); }
+      function tgUnlink() {
+        if (!window.confirm('Ngắt kết nối Telegram? Bạn sẽ không nhận thông báo qua Telegram nữa.')) return;
+        tgCall('telegram.unlink', function (u) { emit('user-updated', u); tg.value = false; showToast('Đã ngắt kết nối Telegram'); });
+      }
+      const busy = ref(false);
+      function saveName() {
+        busy.value = true;
+        api('me.update', { name: name.value })
+          .then(function (u) { emit('user-updated', u); showToast('Đã lưu tên hiển thị'); })
+          .catch(function (e) { showToast(e.message, true); })
+          .finally(function () { busy.value = false; });
+      }
+      function logoutAll() {
+        if (!window.confirm('Đăng xuất khỏi mọi thiết bị đang đăng nhập tài khoản này?')) return;
+        api('auth.logoutAll').then(function () { tokenStore.clear(); emit('logged-out'); })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+      const notifyEmail = ref(!!props.user.notifyEmail);
+      const preview = ref(undefined);
+      function saveNotify() {
+        api('me.update', { notifyEmail: notifyEmail.value })
+          .then(function (u) { emit('user-updated', u); showToast(u.notifyEmail ? 'Đã bật email tổng hợp buổi sáng' : 'Đã tắt email tổng hợp buổi sáng'); })
+          .catch(function (e) { notifyEmail.value = !notifyEmail.value; showToast(e.message, true); });
+      }
+      function loadPreview() {
+        api('me.digestPreview').then(function (r) { preview.value = r; }).catch(function (e) { showToast(e.message, true); });
+      }
+      return { name, busy, saveName, logoutAll, notifyEmail, saveNotify, preview, loadPreview,
+        events, bot, chosen, instant, tg, link, tgBusy, saveEvents, allEvents, saveInstant, saveTg, tgStart, tgCheck, tgTest, tgUnlink };
+    },
+    template: `
+      <div>
+        <div class="panel">
+          <h3>Thông tin cá nhân</h3>
+          <form @submit.prevent="saveName" style="max-width:420px">
+            <label for="me-name">Tên hiển thị</label>
+            <input id="me-name" v-model="name" maxlength="80">
+            <label>Email</label>
+            <input :value="user.email" readonly>
+            <div style="margin-top:12px"><button class="primary" :disabled="busy">Lưu</button></div>
+          </form>
+        </div>
+        <div class="panel">
+          <h3>Email</h3>
+          <label class="switch"><input type="checkbox" v-model="notifyEmail" @change="saveNotify"> Email tổng hợp mỗi sáng ngày làm việc và email nhắc khi task vượt ngưỡng / sắp đến hạn / quá hạn</label>
+          <p class="hint">Chỉ gửi khi có việc đang chờ bạn.
+            <button class="link" @click="loadPreview">Xem hôm nay tôi có gì trong email</button></p>
+          <p v-if="preview === null" class="hint">Hiện bạn không có việc nào cần xử lý, nên sẽ không có email.</p>
+          <p v-else-if="preview" class="hint">Tiêu đề email: <b>{{ preview.subject }}</b></p>
+          <label class="switch"><input type="checkbox" v-model="instant" @change="saveInstant"> Email tức thời cho từng sự kiện bên dưới (nhiều email – nên dùng Telegram thay thế)</label>
+        </div>
+        <div class="panel">
+          <h3>Telegram</h3>
+          <p v-if="!bot" class="hint">Team Lead chưa cài bot Telegram cho nhóm. Khi đã cài, bạn kết nối tại đây để nhận thông báo tức thời trên điện thoại.</p>
+          <template v-else-if="user.telegramConnected">
+            <p class="tg-ok">✅ Đã kết nối với bot <b>@{{ bot }}</b></p>
+            <label class="switch"><input type="checkbox" v-model="tg" @change="saveTg"> Nhận thông báo qua Telegram</label>
+            <div class="row-btns">
+              <button class="small" :disabled="tgBusy" @click="tgTest">Gửi tin thử</button>
+              <button class="small" :disabled="tgBusy" @click="tgUnlink">Ngắt kết nối</button>
+            </div>
+          </template>
+          <template v-else>
+            <p class="hint">Nhận thông báo ngay khi có việc liên quan tới bạn (duyệt, giao việc, chờ test, trả lỗi, bình luận…).</p>
+            <ol class="tg-steps">
+              <li>Bấm <b>Kết nối Telegram</b> – Telegram sẽ mở bot <b>@{{ bot }}</b>.</li>
+              <li>Trong Telegram bấm <b>Start</b> (hoặc <b>Bắt đầu</b>).</li>
+              <li>Quay lại đây bấm <b>Tôi đã bấm Start</b>.</li>
+            </ol>
+            <div class="row-btns">
+              <button class="primary small" :disabled="tgBusy" @click="tgStart">Kết nối Telegram</button>
+              <button v-if="link" class="small" :disabled="tgBusy" @click="tgCheck">{{ tgBusy ? 'Đang kiểm tra…' : 'Tôi đã bấm Start' }}</button>
+            </div>
+            <p v-if="link" class="hint">Nếu Telegram không tự mở: <a :href="link.url" target="_blank" rel="noopener">{{ link.url }}</a> (link dùng được {{ link.minutes }} phút).</p>
+          </template>
+        </div>
+        <div class="panel">
+          <h3>Loại thông báo tức thời</h3>
+          <p class="hint">Áp dụng cho Telegram và email tức thời. Bạn không nhận thông báo về thao tác của chính mình.</p>
+          <div class="ev-list">
+            <label v-for="e in events" :key="e.code" class="check">
+              <input type="checkbox" :value="e.code" v-model="chosen" @change="saveEvents">
+              <span>{{ e.name }} <span class="hint">– gửi cho {{ e.who }}</span></span>
+            </label>
+          </div>
+          <div class="row-btns">
+            <button class="link" @click="allEvents(true)">Chọn tất cả</button>
+            <button class="link" @click="allEvents(false)">Bỏ chọn tất cả</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Bảo mật</h3>
+          <button class="danger" @click="logoutAll">Đăng xuất mọi thiết bị</button>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Tiện ích hiển thị task ----------
+  function lookups(catalog) {
+    const by = function (arr, key) { const m = {}; (arr || []).forEach(function (x) { m[x[key]] = x; }); return m; };
+    const st = by(catalog.statuses, 'code'), un = by(catalog.units, 'code'), ty = by(catalog.types, 'code'),
+      pr = by(catalog.priorities, 'code'), pe = by(catalog.people, 'email');
+    return {
+      status: function (c) { return st[c] || { name: c, color: '#94a3b8' }; },
+      unit: function (c) { return un[c] ? un[c].short : c; },
+      type: function (c) { return ty[c] ? ty[c].name : (c || ''); },
+      prio: function (c) { return pr[c] ? pr[c].name : (c || ''); },
+      person: function (e) { return !e ? '' : (pe[e] ? pe[e].name : e); },
+    };
+  }
+  function fmtDay(s) { if (!s) return ''; const p = String(s).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s; }
+  function isImage(mime) { return String(mime || '').indexOf('image' + '/') === 0; }
+  /** Giờ làm việc → "3,5 giờ" hoặc "2,1 ngày" (1 ngày = hpd giờ). */
+  function fmtHours(h, hpd) {
+    h = Number(h) || 0; hpd = Number(hpd) || 7.5;
+    const n = function (x) { return (Math.round(x * 10) / 10).toString().replace('.', ','); };
+    return h >= hpd ? n(h / hpd) + ' ngày' : n(h) + ' giờ';
+  }
+
+  // ---------- Hộp thoại chuyển trạng thái (dùng chung: chi tiết, Board, hàng chờ) ----------
+  const TransitionDialog = {
+    props: ['user', 'catalog', 'task', 'action'],
+    emits: ['done', 'close'],
+    setup(props, { emit }) {
+      const t = props.task, a = props.action;
+      const form = reactive({ comment: '', assignee: t.assignee || '', priority: t.priority || 'MEDIUM', dueDate: t.dueDate || '',
+        rptCode: t.rptCode || '', menuPath: t.menuPath || '' });
+      const busy = ref(false);
+      const error = ref('');
+      const devs = computed(function () { return (props.catalog.people || []).filter(function (p) { return p.role === 'DEV'; }); });
+      const has = function (k) { return a.fields.indexOf(k) >= 0; };
+      // SLA: hạn gợi ý theo mức ưu tiên; tự đổi theo ưu tiên cho tới khi người dùng tự chọn ngày khác.
+      const sla = props.catalog.sla || {};
+      const slaInfo = computed(function () { return sla[form.priority] || null; });
+      let autoDue = false;
+      if (has('dueDate') && !form.dueDate && slaInfo.value) { form.dueDate = slaInfo.value.due; autoDue = true; }
+      function onPriority() { if (has('dueDate') && (autoDue || !form.dueDate) && slaInfo.value) { form.dueDate = slaInfo.value.due; autoDue = true; } }
+      function onDue() { autoDue = slaInfo.value ? form.dueDate === slaInfo.value.due : false; }
+      const required = a.comment === 'required';
+      const commentLabel = a.to === 'TEST_FAIL' && t.status === 'READY_TEST' ? 'Mô tả lỗi khi test *' : (required ? 'Lý do *' : 'Ghi chú (không bắt buộc)');
+      function submit() {
+        error.value = '';
+        if (required && !form.comment.trim()) { error.value = 'Vui lòng nhập ' + commentLabel.replace(' *', '').toLowerCase() + '.'; return; }
+        const p = { id: t.id, to: a.to, version: t.version, comment: form.comment };
+        a.fields.forEach(function (k) { p[k] = form[k]; });
+        busy.value = true;
+        api('workflow.transition', p)
+          .then(function (r) { showToast(t.id + ': ' + a.label + ' – xong'); emit('done', r); })
+          .catch(function (e) { error.value = e.message; })
+          .finally(function () { busy.value = false; });
+      }
+      return { form, busy, error, devs, has, required, commentLabel, submit, t, a, slaInfo, onPriority, onDue, fmtDay,
+        close: function () { emit('close'); } };
+    },
+    template: `
+      <div class="modal-back" @click.self="close">
+        <form class="modal" @submit.prevent="submit">
+          <h3>{{ a.label }}</h3>
+          <div class="hint mono">{{ t.id }}</div>
+          <div class="modal-task">{{ t.title }}</div>
+          <div v-if="has('assignee')" class="form-grid three">
+            <div><label for="td-dev">DEV thực hiện *</label>
+              <select id="td-dev" v-model="form.assignee"><option value="">— Chọn DEV —</option>
+                <option v-for="d in devs" :key="d.email" :value="d.email">{{ d.name }}</option></select></div>
+            <div><label for="td-prio">Ưu tiên *</label>
+              <select id="td-prio" v-model="form.priority" @change="onPriority"><option v-for="p in catalog.priorities" :key="p.code" :value="p.code">{{ p.name }}</option></select></div>
+            <div><label for="td-due">Hạn hoàn thành *</label><input id="td-due" type="date" v-model="form.dueDate" @change="onDue"></div>
+          </div>
+          <p v-if="has('dueDate') && slaInfo" class="hint">SLA mức này: {{ slaInfo.days }} ngày làm việc → gợi ý hạn {{ fmtDay(slaInfo.due) }}. Có thể chọn ngày khác.</p>
+          <template v-if="has('rptCode')">
+            <p class="hint">Chỉ chuyển BA test sau khi đã <b>upcode lên site chính</b>.</p>
+            <label for="td-rpt">Tên report / RPT code *</label><input id="td-rpt" v-model="form.rptCode" maxlength="300">
+            <label for="td-menu">Đường dẫn chức năng trên site chính *</label><input id="td-menu" v-model="form.menuPath" maxlength="500">
+          </template>
+          <label for="td-cmt">{{ commentLabel }}</label>
+          <textarea id="td-cmt" v-model="form.comment" rows="4" maxlength="5000"></textarea>
+          <div v-if="error" class="error">{{ error }}</div>
+          <div class="form-actions">
+            <button type="button" @click="close" :disabled="busy">Hủy</button>
+            <button type="submit" :class="a.danger ? 'danger' : 'primary'" :disabled="busy">{{ busy ? 'Đang lưu…' : a.label }}</button>
+          </div>
+        </form>
+      </div>`,
+  };
+
+  /** Tải file máy chủ trả về dạng { name, mime, base64 } xuống máy. */
+  function saveDownload(r) {
+    const bin = atob(r.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: r.mime }));
+    const a = document.createElement('a');
+    a.href = url; a.download = r.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  }
+
+  /** Gọi lệnh xuất file; busyRef giữ định dạng đang xuất ('' khi xong). */
+  function runExport(action, payload, busyRef) {
+    busyRef.value = payload.format;
+    showToast('Đang tạo file ' + payload.format.toUpperCase() + '… (khoảng 10–30 giây)');
+    return api(action, payload)
+      .then(function (r) { saveDownload(r); showToast('Đã tải ' + r.name); })
+      .catch(function (e) { showToast(e.message, true); })
+      .finally(function () { busyRef.value = ''; });
+  }
+
+  /** Đọc File thành base64 (không kèm tiền tố data:). */
+  function fileToBase64(file) {
+    return new Promise(function (resolve, reject) {
+      const r = new FileReader();
+      r.onload = function () { resolve(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { reject({ message: 'Không đọc được file ' + file.name }); };
+      r.readAsDataURL(file);
+    });
+  }
+
+  const DESC_TEMPLATE = 'Tình huống phát sinh:\n\n\nMong muốn:\n\n\nFile mẫu / ghi chú thêm:\n';
+
+  // ---------- Danh sách task ----------
+  const TaskListView = {
+    props: ['user', 'catalog', 'initial'],
+    emits: ['open', 'create', 'state'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const f = reactive(Object.assign({ text: '', quick: 'open', status: '', unit: '', type: '', priority: '', assignee: '',
+        sort: 'updated_desc', page: 1, pageSize: 25 }, props.initial || {}));
+      const data = ref({ items: [], total: 0, page: 1, pages: 1 });
+      const loading = ref(false);
+      let seq = 0;
+
+      const quicks = computed(function () {
+        const r = props.user.role;
+        const q = [{ key: 'open', label: 'Đang mở' }, { key: '', label: 'Tất cả' }];
+        if (r === 'LEAD') q.push({ key: 'myApproval', label: 'Chờ tôi duyệt' }, { key: 'myConfirm', label: 'Chờ tôi xác nhận' }, { key: 'selfApproved', label: 'BA tự duyệt' });
+        if (r !== 'DEV') q.push({ key: 'mine', label: 'Tôi tạo' }, { key: 'needInfo', label: 'Bị trả về cần bổ sung' }, { key: 'myTest', label: 'Chờ tôi test' });
+        if (r === 'DEV') q.push({ key: 'newForMe', label: 'Việc mới giao cho tôi' }, { key: 'myFix', label: 'Bị trả lỗi' }, { key: 'assigned', label: 'Giao cho tôi' });
+        q.push({ key: 'overdue', label: 'Quá hạn' }, { key: 'returned2', label: 'Bị trả lại > 2 lần' });
+        return q;
+      });
+      const devs = computed(function () { return (props.catalog.people || []).filter(function (p) { return p.role === 'DEV'; }); });
+
+      function load() {
+        const my = ++seq;
+        loading.value = true;
+        const q = Object.assign({}, f);
+        if (!q.status) delete q.status;
+        emit('state', Object.assign({}, f));
+        apiCached('tasks.list', q, function (d) { if (my === seq) data.value = d; })
+          .catch(function (e) { showToast(e.message, true); })
+          .finally(function () { if (my === seq) loading.value = false; });
+      }
+      function refilter() { f.page = 1; load(); }
+      let timer = null;
+      function onText() { clearTimeout(timer); timer = setTimeout(refilter, 350); }
+      function setQuick(k) { f.quick = k; refilter(); }
+      function go(p) { f.page = p; load(); }
+      function clear() { Object.assign(f, { text: '', quick: 'open', status: '', unit: '', type: '', priority: '', assignee: '' }); refilter(); }
+
+      const exporting = ref('');
+      function exportList(format) {
+        const q = Object.assign({}, f);
+        delete q.page; delete q.pageSize;
+        if (!q.status) delete q.status;
+        runExport('export.tasks', { format: format, filters: q }, exporting);
+      }
+
+      onMounted(load);
+      return { f, data, loading, quicks, devs, L, load, refilter, onText, setQuick, go, clear, fmtDay, fmtDate, exporting, exportList,
+        open: function (id) { emit('open', id); }, create: function () { emit('create'); } };
+    },
+    template: `
+      <div>
+        <div class="panel filters">
+          <div class="filter-row">
+            <input class="search" v-model="f.text" @input="onText" placeholder="Tìm theo mã, tiêu đề, mô tả, RPT, đường dẫn… (gõ không dấu cũng được)">
+            <button class="primary" @click="create">+ Tạo yêu cầu</button>
+          </div>
+          <div class="chips">
+            <button v-for="q in quicks" :key="q.key" class="chip" :class="{ on: f.quick === q.key }" @click="setQuick(q.key)">{{ q.label }}</button>
+          </div>
+          <div class="filter-grid">
+            <select v-model="f.status" @change="refilter"><option value="">Trạng thái: tất cả</option>
+              <option v-for="s in catalog.statuses" :key="s.code" :value="s.code">{{ s.name }}</option></select>
+            <select v-model="f.unit" @change="refilter"><option value="">Đơn vị: tất cả</option>
+              <option v-for="u in catalog.units" :key="u.code" :value="u.code">{{ u.short }}</option></select>
+            <select v-model="f.type" @change="refilter"><option value="">Loại: tất cả</option>
+              <option v-for="t in catalog.types" :key="t.code" :value="t.code">{{ t.name }}</option></select>
+            <select v-model="f.priority" @change="refilter"><option value="">Ưu tiên: tất cả</option>
+              <option v-for="p in catalog.priorities" :key="p.code" :value="p.code">{{ p.name }}</option></select>
+            <select v-model="f.assignee" @change="refilter"><option value="">DEV: tất cả</option>
+              <option v-for="d in devs" :key="d.email" :value="d.email">{{ d.name }}</option></select>
+            <select v-model="f.sort" @change="refilter">
+              <option value="updated_desc">Mới cập nhật</option><option value="created_desc">Mới tạo</option>
+              <option value="created_asc">Cũ nhất</option><option value="due_asc">Hạn gần nhất</option><option value="priority">Ưu tiên cao trước</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="list-head">
+            <b>{{ data.total }} task</b>
+            <span v-if="loading" class="hint loading-dot">{{ data.items.length ? 'Đang cập nhật…' : 'Đang tải…' }}</span>
+            <button class="link" @click="clear">Xóa bộ lọc</button>
+            <span class="export-btns">
+              <button class="small" :disabled="!!exporting || !data.total" @click="exportList('xlsx')">{{ exporting === 'xlsx' ? 'Đang xuất…' : '⬇ Excel' }}</button>
+              <button class="small" :disabled="!!exporting || !data.total" @click="exportList('pdf')">{{ exporting === 'pdf' ? 'Đang xuất…' : '⬇ PDF' }}</button>
+            </span>
+          </div>
+          <div v-if="!loading && !data.items.length" class="placeholder">Không có task nào khớp bộ lọc.</div>
+          <table v-else class="task-table">
+            <thead><tr><th>Mã</th><th>Tiêu đề</th><th class="hide-sm">Đơn vị</th><th>Trạng thái</th><th class="hide-sm">Ưu tiên</th>
+              <th class="hide-sm">Người tạo</th><th class="hide-sm">DEV</th><th class="hide-sm">Hạn</th><th class="hide-sm">Cập nhật</th></tr></thead>
+            <tbody>
+              <tr v-for="t in data.items" :key="t.id" class="clickable" @click="open(t.id)">
+                <td class="mono">{{ t.id }}</td>
+                <td><div class="t-title">{{ t.title }}</div>
+                  <span v-if="t.type" class="tag">{{ L.type(t.type) }}</span>
+                  <span v-if="t.approvalMode === 'SELF'" class="tag self">BA tự duyệt</span>
+                  <span v-if="t.returnCount + t.reopenCount > 2" class="tag warn">Trả lại {{ t.returnCount + t.reopenCount }} lần</span></td>
+                <td class="hide-sm">{{ t.unitCodes.map(L.unit).join(', ') }}</td>
+                <td><span class="status-chip"><i :style="{ background: L.status(t.status).color }"></i>{{ L.status(t.status).name }}</span></td>
+                <td class="hide-sm"><span class="prio" :class="t.priority">{{ L.prio(t.priority) }}</span></td>
+                <td class="hide-sm">{{ L.person(t.reporter) }}</td>
+                <td class="hide-sm">{{ L.person(t.assignee) || '—' }}</td>
+                <td class="hide-sm" :class="{ overdue: t.overdue }">{{ fmtDay(t.dueDate) || '—' }}</td>
+                <td class="hide-sm hint">{{ fmtDate(t.updatedAt) }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="data.pages > 1" class="pager">
+            <button class="small" :disabled="data.page <= 1" @click="go(data.page - 1)">‹ Trước</button>
+            <span>Trang {{ data.page }} / {{ data.pages }}</span>
+            <button class="small" :disabled="data.page >= data.pages" @click="go(data.page + 1)">Sau ›</button>
+          </div>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Form tạo / sửa task ----------
+  const TaskFormView = {
+    props: ['user', 'catalog', 'task'],
+    emits: ['saved', 'cancel'],
+    setup(props, { emit }) {
+      const t = props.task;
+      const isDev = props.user.role === 'DEV';
+      const form = reactive({
+        title: t ? t.title : '', description: t ? t.description : DESC_TEMPLATE, type: t ? t.type : (isDev ? 'BUG' : ''),
+        module: t ? t.module : '', unitCodes: t ? t.unitCodes.slice() : [], priority: t ? t.priority : 'MEDIUM',
+        menuPath: t ? t.menuPath : '', rptCode: t ? t.rptCode : '', dueDate: t ? t.dueDate : '',
+        labels: t ? t.labels : '', assignee: t ? t.assignee : '',
+      });
+      const pending = ref([]); // file chờ tải lên: { file, url, name }
+      const busy = ref(false);
+      const error = ref('');
+      const unitText = ref('');
+      const devs = computed(function () { return (props.catalog.people || []).filter(function (p) { return p.role === 'DEV'; }); });
+      const unitOptions = computed(function () {
+        const q = unitText.value.trim().toLowerCase();
+        return props.catalog.units.filter(function (u) {
+          return form.unitCodes.indexOf(u.code) < 0 && (!q || (u.short + ' ' + u.name + ' ' + u.code).toLowerCase().indexOf(q) >= 0);
+        });
+      });
+      const maxMb = props.catalog.maxUploadMb || 5;
+
+      function unitName(c) { const u = props.catalog.units.find(function (x) { return x.code === c; }); return u ? u.short : c; }
+      function addUnit(c) { if (c && form.unitCodes.indexOf(c) < 0) form.unitCodes.push(c); unitText.value = ''; }
+      function removeUnit(c) { form.unitCodes = form.unitCodes.filter(function (x) { return x !== c; }); }
+
+      function addFiles(list) {
+        Array.prototype.forEach.call(list || [], function (file) {
+          if (file.size > maxMb * 1024 * 1024) { showToast('File ' + file.name + ' quá lớn (tối đa ' + maxMb + ' MB).', true); return; }
+          const name = file.name && file.name !== 'image.png' ? file.name : 'anh-dan-' + new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '') + '.png';
+          pending.value.push({ file: file, name: name, url: isImage(file.type) ? URL.createObjectURL(file) : '' });
+        });
+      }
+      function onPaste(e) {
+        const items = (e.clipboardData && e.clipboardData.files) || [];
+        if (items.length) { e.preventDefault(); addFiles(items); showToast('Đã thêm ' + items.length + ' ảnh từ clipboard'); }
+      }
+      function onDrop(e) { addFiles(e.dataTransfer && e.dataTransfer.files); }
+      function removePending(i) { const p = pending.value[i]; if (p.url) URL.revokeObjectURL(p.url); pending.value.splice(i, 1); }
+
+      function uploadAll(taskId) {
+        let chain = Promise.resolve();
+        const failed = [];
+        pending.value.slice().forEach(function (p) {
+          chain = chain.then(function () {
+            return fileToBase64(p.file).then(function (data) {
+              return api('files.upload', { taskId: taskId, name: p.name, mime: p.file.type || 'application/octet-stream', data: data });
+            }).catch(function (e) { failed.push(p.name + ': ' + e.message); });
+          });
+        });
+        return chain.then(function () { return failed; });
+      }
+
+      function save() {
+        error.value = '';
+        if (!form.title.trim()) { error.value = 'Vui lòng nhập tiêu đề.'; return; }
+        busy.value = true;
+        const payload = Object.assign({}, form);
+        if (isDev) delete payload.assignee;
+        const req = t ? api('tasks.update', Object.assign(payload, { id: t.id, version: t.version })) : api('tasks.create', payload);
+        req.then(function (saved) {
+          return uploadAll(saved.id).then(function (failed) {
+            if (failed.length) showToast('Đã lưu task nhưng lỗi tải file: ' + failed.join('; '), true);
+            else showToast(t ? 'Đã lưu ' + saved.id : 'Đã tạo ' + saved.id + ' (Nháp)');
+            emit('saved', saved);
+          });
+        }).catch(function (e) { error.value = e.message; })
+          .finally(function () { busy.value = false; });
+      }
+
+      return { form, pending, busy, error, unitText, unitOptions, devs, isDev, maxMb, isNew: !t, task: t,
+        unitName, addUnit, removeUnit, addFiles, onPaste, onDrop, removePending, save, cancel: function () { emit('cancel'); } };
+    },
+    template: `
+      <form class="panel task-form" @submit.prevent="save" @paste="onPaste" @dragover.prevent @drop.prevent="onDrop">
+        <h3>{{ isNew ? 'Tạo yêu cầu mới' : 'Sửa ' + task.id }}</h3>
+        <label for="tf-title">Tiêu đề *</label>
+        <input id="tf-title" v-model="form.title" maxlength="300" placeholder="VD: Sửa phiếu in Bảng kê 6556 – thêm cột mã thẻ BHYT">
+
+        <div class="form-grid">
+          <div><label for="tf-type">Loại</label>
+            <select id="tf-type" v-model="form.type" :disabled="isDev"><option value="">— Chọn —</option>
+              <option v-for="t in catalog.types" :key="t.code" :value="t.code">{{ t.name }}</option></select></div>
+          <div><label for="tf-module">Phân hệ</label>
+            <select id="tf-module" v-model="form.module"><option value="">— Chọn —</option>
+              <option v-for="m in catalog.modules" :key="m" :value="m">{{ m }}</option></select></div>
+          <div><label for="tf-prio">Ưu tiên</label>
+            <select id="tf-prio" v-model="form.priority">
+              <option v-for="p in catalog.priorities" :key="p.code" :value="p.code">{{ p.name }}</option></select></div>
+          <div><label for="tf-due">Hạn mong muốn</label><input id="tf-due" type="date" v-model="form.dueDate"></div>
+        </div>
+
+        <label for="tf-unit">Đơn vị</label>
+        <div class="unit-picker">
+          <span v-for="c in form.unitCodes" :key="c" class="tag unit">{{ unitName(c) }} <button type="button" class="x" @click="removeUnit(c)" :aria-label="'Bỏ ' + unitName(c)">×</button></span>
+          <select id="tf-unit" :value="''" @change="addUnit($event.target.value); $event.target.value = ''">
+            <option value="">+ Thêm đơn vị…</option>
+            <option v-for="u in unitOptions" :key="u.code" :value="u.code">{{ u.short }}</option>
+          </select>
+        </div>
+
+        <label for="tf-desc">Mô tả</label>
+        <textarea id="tf-desc" v-model="form.description" rows="10"></textarea>
+        <p class="hint">Dán ảnh chụp màn hình bằng <b>Ctrl+V</b> ở bất kỳ đâu trong form, hoặc kéo thả file vào đây. Nhớ che thông tin bệnh nhân trước khi dán.</p>
+
+        <div class="form-grid two">
+          <div><label for="tf-menu">Đường dẫn chức năng</label><input id="tf-menu" v-model="form.menuPath" maxlength="500" placeholder="Báo cáo và tra cứu → …"></div>
+          <div><label for="tf-rpt">Tên report / RPT code</label><input id="tf-rpt" v-model="form.rptCode" maxlength="300" placeholder="VD: BK6556.jrxml"></div>
+          <div v-if="!isDev"><label for="tf-dev">DEV thực hiện (dự kiến)</label>
+            <select id="tf-dev" v-model="form.assignee"><option value="">— Chưa chọn —</option>
+              <option v-for="d in devs" :key="d.email" :value="d.email">{{ d.name }}</option></select></div>
+          <div><label for="tf-labels">Nhãn</label><input id="tf-labels" v-model="form.labels" maxlength="300" placeholder="VD: BHYT, TT22"></div>
+        </div>
+
+        <label>File đính kèm mới</label>
+        <div class="attach-list">
+          <div v-for="(p, i) in pending" :key="i" class="attach">
+            <img v-if="p.url" :src="p.url" :alt="p.name"><div v-else class="file-icon">📄</div>
+            <div class="attach-name">{{ p.name }}</div>
+            <button type="button" class="small danger" @click="removePending(i)">Bỏ</button>
+          </div>
+          <label class="attach add">+ Chọn file<input type="file" multiple hidden @change="addFiles($event.target.files); $event.target.value = ''"></label>
+        </div>
+        <p class="hint">Ảnh, PDF, Word, Excel, TXT; tối đa {{ maxMb }} MB mỗi file. File lưu trên Drive của Team Lead, không chia sẻ công khai.</p>
+
+        <div v-if="error" class="error">{{ error }}</div>
+        <div class="form-actions">
+          <button type="button" @click="cancel" :disabled="busy">Hủy</button>
+          <button class="primary" type="submit" :disabled="busy">{{ busy ? 'Đang lưu…' : (isNew ? 'Lưu nháp' : 'Lưu thay đổi') }}</button>
+        </div>
+        <p v-if="isNew" class="hint">Task được lưu ở trạng thái <b>Nháp</b>. Sau khi lưu, bấm <b>Gửi Team Lead duyệt</b> hoặc <b>Tự duyệt & giao DEV</b> ở trang chi tiết.</p>
+      </form>`,
+  };
+
+  // ---------- Chi tiết task ----------
+  const TaskDetailView = {
+    components: { TaskFormView, TransitionDialog },
+    props: ['user', 'catalog', 'taskId', 'backLabel'],
+    emits: ['back', 'deleted'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const task = ref(null);
+      const error = ref('');
+      const editing = ref(false);
+      const thumbs = reactive({}); /* id → data URL */
+      const viewer = ref(null);
+      const busy = ref(false);
+      const tab = ref('comments');
+      const dialog = ref(null);
+      const newComment = ref('');
+      const sending = ref(false);
+
+      function startAction(a) { dialog.value = { task: task.value, action: a }; }
+      function onTransition() { dialog.value = null; load(); }
+      function sendComment() {
+        const body = newComment.value.trim();
+        if (!body || sending.value) return;
+        sending.value = true;
+        api('comments.add', { taskId: task.value.id, body: body })
+          .then(function (c) { task.value.comments.push(c); newComment.value = ''; })
+          .catch(function (e) { showToast(e.message, true); })
+          .finally(function () { sending.value = false; });
+      }
+      function removeComment(c) {
+        if (!window.confirm('Xóa bình luận này?')) return;
+        api('comments.remove', { id: c.id })
+          .then(function () { task.value.comments = task.value.comments.filter(function (x) { return x.id !== c.id; }); })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+
+      function load() {
+        error.value = '';
+        return api('tasks.get', { id: props.taskId }).then(function (d) {
+          task.value = d;
+          d.attachments.filter(function (a) { return isImage(a.mime) && !thumbs[a.id]; }).forEach(loadThumb);
+        }).catch(function (e) { error.value = e.message; });
+      }
+      function loadThumb(a) {
+        return api('files.get', { id: a.id }).then(function (f) { thumbs[a.id] = 'data:' + f.mime + ';base64,' + f.data; return f; });
+      }
+      function openFile(a) {
+        if (a.url) { window.open(a.url, '_blank', 'noopener'); return; }
+        if (isImage(a.mime) && thumbs[a.id]) { viewer.value = { name: a.name, url: thumbs[a.id] }; return; }
+        busy.value = true;
+        api('files.get', { id: a.id }).then(function (f) {
+          const link = document.createElement('a');
+          link.href = 'data:' + f.mime + ';base64,' + f.data;
+          link.download = f.name;
+          document.body.appendChild(link); link.click(); link.remove();
+        }).catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      function removeFile(a) {
+        if (!window.confirm('Xóa file ' + a.name + '?')) return;
+        api('files.remove', { id: a.id }).then(function () { showToast('Đã xóa file'); load(); })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+      function addFiles(list) {
+        const files = Array.prototype.slice.call(list || []);
+        if (!files.length) return;
+        busy.value = true;
+        let chain = Promise.resolve();
+        files.forEach(function (file) {
+          chain = chain.then(function () {
+            return fileToBase64(file).then(function (data) {
+              const name = file.name && file.name !== 'image.png' ? file.name : 'anh-dan.png';
+              return api('files.upload', { taskId: task.value.id, name: name, mime: file.type || 'application/octet-stream', data: data });
+            }).catch(function (e) { showToast(e.message, true); });
+          });
+        });
+        chain.then(load).finally(function () { busy.value = false; });
+      }
+      function onPaste(e) {
+        if (editing.value || !task.value || !task.value.perms.attach) return;
+        const files = e.clipboardData && e.clipboardData.files;
+        if (files && files.length) { e.preventDefault(); addFiles(files); }
+      }
+      function remove() {
+        if (!window.confirm('Xóa nháp ' + task.value.id + '? Thao tác này không hoàn tác được trên giao diện.')) return;
+        api('tasks.remove', { id: task.value.id }).then(function () { showToast('Đã xóa ' + task.value.id); emit('deleted'); })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+      function onSaved() { editing.value = false; load(); }
+      function histText(h) {
+        if (h.field === '_created') return 'tạo task';
+        if (h.field === '_deleted') return 'xóa nháp';
+        if (h.field === '_attach') return 'thêm file ' + h.newValue;
+        if (h.field === '_detach') return 'xóa file ' + h.oldValue;
+        if (h.field === '_migrated') return 'chuyển task từ file Excel (' + h.newValue + ')';
+        if (h.field === 'description') return 'sửa mô tả';
+        if (h.field === 'status') return 'chuyển trạng thái: ' + L.status(h.oldValue).name + ' → ' + L.status(h.newValue).name;
+        const fmt = function (v) {
+          if (h.field === 'unit_codes') return v.split(',').filter(Boolean).map(L.unit).join(', ');
+          if (h.field === 'assignee') return L.person(v);
+          if (h.field === 'priority') return L.prio(v);
+          if (h.field === 'type') return L.type(v);
+          if (h.field === 'due_date') return fmtDay(v);
+          return v;
+        };
+        return 'đổi ' + h.label + ': ' + (fmt(h.oldValue) || '(trống)') + ' → ' + (fmt(h.newValue) || '(trống)');
+      }
+
+      /* Quay lại tab trình duyệt → tải lại task để thấy trạng thái mới do người khác chuyển. */
+      function onVisible() {
+        if (document.visibilityState === 'visible' && task.value && !editing.value && !dialog.value && !busy.value) load();
+      }
+      function waitingText() {
+        const w = task.value && task.value.waitingFor;
+        if (!w) return '';
+        const mine = w.who === 'LEAD' ? props.user.role === 'LEAD' : w.who === props.user.email;
+        const who = w.who === 'LEAD' ? 'Team Lead' : (L.person(w.who) || 'chưa có người');
+        return (mine ? 'Đang chờ bạn: ' : 'Đang chờ ' + who + ': ') + w.what + '.';
+      }
+
+      onMounted(function () { load(); document.addEventListener('paste', onPaste); document.addEventListener('visibilitychange', onVisible); });
+      const { onUnmounted } = Vue;
+      onUnmounted(function () { document.removeEventListener('paste', onPaste); document.removeEventListener('visibilitychange', onVisible); });
+
+      return { task, error, editing, thumbs, viewer, busy, tab, L, fmtDay, fmtDate, fmtHours, isImage,
+        dialog, newComment, sending, startAction, onTransition, sendComment, removeComment, waitingText,
+        load, openFile, removeFile, addFiles, remove, onSaved, histText, back: function () { emit('back'); } };
+    },
+    template: `
+      <div>
+        <div class="detail-top"><button class="link" @click="back">← {{ backLabel || 'Danh sách task' }}</button></div>
+        <div v-if="error" class="error">{{ error }}</div>
+        <div v-else-if="!task" class="hint">Đang tải…</div>
+        <task-form-view v-else-if="editing" :user="user" :catalog="catalog" :task="task" @saved="onSaved" @cancel="editing = false"></task-form-view>
+        <template v-else>
+          <div class="panel">
+            <div class="detail-head">
+              <div>
+                <div class="mono hint">{{ task.id }}<span v-if="task.legacyRef"> · gốc: {{ task.legacyRef }}</span></div>
+                <h2 class="detail-title">{{ task.title }}</h2>
+                <span class="status-chip"><i :style="{ background: L.status(task.status).color }"></i>{{ L.status(task.status).name }}</span>
+                <span v-if="task.approvalMode === 'SELF'" class="tag self">BA tự duyệt</span>
+                <span v-if="task.overdue" class="tag warn">Quá hạn</span>
+                <div v-if="waitingText()" class="waiting" :class="{ mine: task.actions.length }">{{ waitingText() }}</div>
+              </div>
+              <div class="row-actions">
+                <button class="small" @click="load" title="Tải lại để xem trạng thái mới nhất">↻ Tải lại</button>
+                <button v-for="a in task.actions" :key="a.to" :class="a.danger ? 'danger' : 'primary'" @click="startAction(a)">{{ a.label }}</button>
+                <button v-if="task.perms.edit" @click="editing = true">Sửa</button>
+                <button v-if="task.perms.delete" class="danger" @click="remove">Xóa nháp</button>
+              </div>
+            </div>
+            <div class="detail-grid">
+              <div><span class="k">Loại</span>{{ L.type(task.type) || '—' }}</div>
+              <div><span class="k">Phân hệ</span>{{ task.module || '—' }}</div>
+              <div><span class="k">Ưu tiên</span><span class="prio" :class="task.priority">{{ L.prio(task.priority) }}</span></div>
+              <div><span class="k">Hạn</span><span :class="{ overdue: task.overdue }">{{ fmtDay(task.dueDate) || '—' }}</span></div>
+              <div><span class="k">Đơn vị</span>{{ task.unitCodes.map(L.unit).join(', ') || '—' }}</div>
+              <div><span class="k">Người tạo</span>{{ L.person(task.reporter) }}</div>
+              <div><span class="k">DEV</span>{{ L.person(task.assignee) || '—' }}</div>
+              <div><span class="k">Người test</span>{{ L.person(task.tester) || '—' }}</div>
+              <div><span class="k">Đường dẫn chức năng</span>{{ task.menuPath || '—' }}</div>
+              <div><span class="k">Report / RPT</span><span class="mono">{{ task.rptCode || '—' }}</span></div>
+              <div><span class="k">Nhãn</span>{{ task.labels || '—' }}</div>
+              <div><span class="k">Cập nhật</span>{{ fmtDate(task.updatedAt) }} · {{ L.person(task.updatedBy) }}</div>
+            </div>
+            <div v-if="task.returnReason" class="error"><b>Lý do trả về gần nhất:</b> {{ task.returnReason }}</div>
+            <h4>Mô tả</h4>
+            <div class="desc">{{ task.description || '(chưa có mô tả)' }}</div>
+          </div>
+
+          <div class="panel">
+            <div class="tabs">
+              <button :class="{ on: tab === 'comments' }" @click="tab = 'comments'">Bình luận ({{ task.comments.length }})</button>
+              <button :class="{ on: tab === 'files' }" @click="tab = 'files'">File đính kèm ({{ task.attachments.length }})</button>
+              <button :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">Thời gian theo bước</button>
+              <button :class="{ on: tab === 'history' }" @click="tab = 'history'">Lịch sử ({{ task.history.length }})</button>
+            </div>
+            <div v-if="tab === 'comments'">
+              <div v-if="!task.comments.length" class="hint">Chưa có bình luận.</div>
+              <div v-for="c in task.comments" :key="c.id" class="comment" :class="c.kind">
+                <div class="comment-head"><b>{{ L.person(c.author) }}</b>
+                  <span v-if="c.kind !== 'COMMENT'" class="tag" :class="{ warn: c.kind !== 'NOTE' && c.kind !== 'LEGACY' }">{{ c.kindLabel }}</span>
+                  <span class="hint">{{ fmtDate(c.at) }}</span>
+                  <button v-if="c.canRemove" class="link small" @click="removeComment(c)">Xóa</button></div>
+                <div class="comment-body">{{ c.body }}</div>
+              </div>
+              <form class="comment-form" @submit.prevent="sendComment">
+                <textarea v-model="newComment" rows="3" maxlength="5000" placeholder="Viết bình luận… (Ctrl+Enter để gửi)" @keydown.ctrl.enter.prevent="sendComment"></textarea>
+                <div class="form-actions"><button class="primary" :disabled="sending || !newComment.trim()">{{ sending ? 'Đang gửi…' : 'Gửi bình luận' }}</button></div>
+              </form>
+            </div>
+            <div v-else-if="tab === 'timeline'">
+              <div class="hours-row">
+                <div><span class="k">DEV (nhận + làm + sửa)</span>{{ fmtHours(task.hours.dev, task.hoursPerDay) }}</div>
+                <div><span class="k">BA test</span>{{ fmtHours(task.hours.baTest, task.hoursPerDay) }}</div>
+                <div><span class="k">Chờ Team Lead</span>{{ fmtHours(task.hours.leadWait, task.hoursPerDay) }}</div>
+                <div><span class="k">Tổng (từ lúc gửi)</span>{{ fmtHours(task.hours.total, task.hoursPerDay) }}</div>
+                <div v-if="task.status !== 'DONE'"><span class="k">Đang ở bước hiện tại</span>{{ fmtHours(task.inStatusHours, task.hoursPerDay) }}</div>
+              </div>
+              <p class="hint">Chỉ tính giờ hành chính thứ 2–6, không tính ngày nghỉ, ngày lễ (1 ngày = {{ String(task.hoursPerDay).replace('.', ',') }} giờ).</p>
+              <div v-if="!task.timeline.length" class="hint">Task chưa chuyển trạng thái lần nào.</div>
+              <ol class="timeline">
+                <li v-for="(s, i) in task.timeline" :key="i">
+                  <span class="status-chip"><i :style="{ background: L.status(s.to).color }"></i>{{ L.status(s.to).name }}</span>
+                  <span v-if="s.note === 'LEAD_RETURN'" class="tag warn">Lead trả về</span>
+                  <span v-if="s.from === 'MIGRATED'" class="tag">Chuyển từ Excel</span>
+                  <div class="hint">{{ L.person(s.by) }} · {{ fmtDate(s.at) }}<template v-if="s.from !== 'DRAFT' && s.from !== 'MIGRATED'"> · ở bước "{{ L.status(s.from).name }}" {{ fmtHours(s.hours, task.hoursPerDay) }}</template></div>
+                </li>
+              </ol>
+            </div>
+            <div v-else-if="tab === 'files'">
+              <div class="attach-list">
+                <div v-for="a in task.attachments" :key="a.id" class="attach">
+                  <img v-if="isImage(a.mime) && thumbs[a.id]" :src="thumbs[a.id]" :alt="a.name" @click="openFile(a)">
+                  <div v-else class="file-icon" @click="openFile(a)">{{ a.url ? '🔗' : (isImage(a.mime) ? '…' : '📄') }}</div>
+                  <div class="attach-name" :title="a.url || a.name">{{ a.name }}</div>
+                  <div class="hint">{{ L.person(a.by) }} · {{ fmtDate(a.at) }}</div>
+                  <div class="row-actions">
+                    <button class="small" @click="openFile(a)" :disabled="busy">{{ a.url ? 'Mở liên kết' : (isImage(a.mime) ? 'Xem' : 'Tải về') }}</button>
+                    <button v-if="a.canRemove" class="small danger" @click="removeFile(a)">Xóa</button>
+                  </div>
+                </div>
+                <label v-if="task.perms.attach" class="attach add">{{ busy ? 'Đang tải…' : '+ Thêm file' }}
+                  <input type="file" multiple hidden @change="addFiles($event.target.files); $event.target.value = ''"></label>
+              </div>
+              <p v-if="task.perms.attach" class="hint">Có thể dán ảnh bằng Ctrl+V ngay trên trang này.</p>
+            </div>
+            <ul v-else class="history">
+              <li v-for="(h, i) in task.history" :key="i"><b>{{ L.person(h.by) }}</b> {{ histText(h) }} <span class="hint">· {{ fmtDate(h.at) }}</span></li>
+            </ul>
+          </div>
+        </template>
+
+        <transition-dialog v-if="dialog" :user="user" :catalog="catalog" :task="dialog.task" :action="dialog.action"
+          @done="onTransition" @close="dialog = null"></transition-dialog>
+
+        <div v-if="viewer" class="viewer" @click="viewer = null">
+          <img :src="viewer.url" :alt="viewer.name">
+          <div class="viewer-name">{{ viewer.name }} — bấm để đóng</div>
+        </div>
+      </div>`,
+  };
+
+  const PRIO_RANK = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+
+  // ---------- Board Kanban ----------
+  const BoardView = {
+    components: { TransitionDialog },
+    props: ['user', 'catalog'],
+    emits: ['open'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const f = reactive({ text: '', unit: '', assignee: '', mine: false, group: '' });
+      const data = ref({ items: [], hoursPerDay: 7.5 });
+      const loading = ref(false);
+      const dialog = ref(null);
+      const dragId = ref('');
+      const overCol = ref('');
+      const devs = computed(function () { return (props.catalog.people || []).filter(function (p) { return p.role === 'DEV'; }); });
+      let seq = 0;
+
+      function load() {
+        const my = ++seq;
+        loading.value = true;
+        apiCached('tasks.board', { text: f.text, unit: f.unit, assignee: f.assignee, mine: f.mine }, function (d) { if (my === seq) data.value = d; })
+          .catch(function (e) { showToast(e.message, true); })
+          .finally(function () { if (my === seq) loading.value = false; });
+      }
+      let timer = null;
+      function onText() { clearTimeout(timer); timer = setTimeout(load, 350); }
+
+      const columns = computed(function () {
+        return props.catalog.statuses.filter(function (s) {
+          return props.user.role !== 'DEV' || s.category !== 'APPROVAL' || data.value.items.some(function (t) { return t.status === s.code; });
+        });
+      });
+      const lanes = computed(function () {
+        const items = data.value.items;
+        const g = f.group;
+        if (!g) return [{ key: '_', label: '', items: items }];
+        const map = {};
+        items.forEach(function (t) {
+          const k = g === 'assignee' ? t.assignee : (g === 'reporter' ? t.reporter : (t.unitCodes[0] || ''));
+          (map[k] = map[k] || []).push(t);
+        });
+        return Object.keys(map).map(function (k) {
+          const label = k ? (g === 'unit' ? L.unit(k) : L.person(k)) : (g === 'assignee' ? 'Chưa giao DEV' : '(Không có)');
+          return { key: k || '_', label: label, items: map[k] };
+        }).sort(function (a, b) { return a.label.localeCompare(b.label, 'vi'); });
+      });
+      function cards(lane, code) {
+        return lane.items.filter(function (t) { return t.status === code; }).sort(function (a, b) {
+          const pa = PRIO_RANK[a.priority] === undefined ? 9 : PRIO_RANK[a.priority];
+          const pb = PRIO_RANK[b.priority] === undefined ? 9 : PRIO_RANK[b.priority];
+          return pa - pb || b.ageHours - a.ageHours;
+        });
+      }
+      function find(id) { return data.value.items.find(function (t) { return t.id === id; }); }
+      function canDrop(code) { const t = find(dragId.value); return !!t && t.actions.some(function (a) { return a.to === code; }); }
+      function onDragStart(t, e) { dragId.value = t.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', t.id); }
+      function onDrop(code) {
+        const t = find(dragId.value);
+        dragId.value = ''; overCol.value = '';
+        if (!t || t.status === code) return;
+        const a = t.actions.find(function (x) { return x.to === code; });
+        if (!a) { showToast(t.id + ': không chuyển được sang "' + L.status(code).name + '" (không đúng quy trình hoặc không phải việc của bạn).', true); return; }
+        dialog.value = { task: t, action: a };
+      }
+      function onDone() { dialog.value = null; load(); }
+
+      onMounted(load);
+      return { f, data, loading, dialog, dragId, overCol, devs, columns, lanes, L, fmtHours, fmtDay,
+        load, onText, cards, canDrop, onDragStart, onDrop, onDone, open: function (id) { emit('open', id); } };
+    },
+    template: `
+      <div>
+        <div class="panel filters">
+          <div class="filter-row board-filters">
+            <input class="search" v-model="f.text" @input="onText" placeholder="Tìm mã, tiêu đề, RPT, nhãn…">
+            <select v-model="f.unit" @change="load"><option value="">Đơn vị: tất cả</option>
+              <option v-for="u in catalog.units" :key="u.code" :value="u.code">{{ u.short }}</option></select>
+            <select v-model="f.assignee" @change="load"><option value="">DEV: tất cả</option>
+              <option v-for="d in devs" :key="d.email" :value="d.email">{{ d.name }}</option></select>
+            <select v-model="f.group"><option value="">Nhóm theo: không</option><option value="assignee">Nhóm theo DEV</option>
+              <option value="reporter">Nhóm theo người tạo</option><option value="unit">Nhóm theo đơn vị</option></select>
+            <label class="switch"><input type="checkbox" v-model="f.mine" @change="load"> Việc của tôi</label>
+          </div>
+          <p class="hint" style="margin:8px 0 0">Kéo thẻ sang cột khác để chuyển trạng thái (cột được phép sẽ sáng lên). Bấm vào thẻ để xem chi tiết.
+            Cột Hoàn thành chỉ hiện task xong trong 14 ngày. <span v-if="loading">Đang tải…</span></p>
+        </div>
+        <div v-for="lane in lanes" :key="lane.key" class="lane">
+          <div v-if="f.group" class="lane-title">{{ lane.label }} <span class="hint">({{ lane.items.length }})</span></div>
+          <div class="board">
+            <div v-for="c in columns" :key="c.code" class="col"
+              :class="{ 'drop-ok': dragId && canDrop(c.code), over: overCol === lane.key + c.code }"
+              @dragover.prevent="overCol = lane.key + c.code" @dragleave="overCol = ''" @drop.prevent="onDrop(c.code)">
+              <div class="col-head"><i :style="{ background: c.color }"></i><span>{{ c.name }}</span><b class="count">{{ cards(lane, c.code).length }}</b></div>
+              <div v-for="t in cards(lane, c.code)" :key="t.id" class="card" :class="{ alert: t.alert }" draggable="true"
+                tabindex="0" role="button" @keydown.enter="open(t.id)"
+                @dragstart="onDragStart(t, $event)" @dragend="dragId = ''; overCol = ''" @click="open(t.id)">
+                <div class="card-top"><span class="mono">{{ t.id }}</span><span class="prio" :class="t.priority">{{ L.prio(t.priority) }}</span></div>
+                <div class="card-title">{{ t.title }}</div>
+                <div class="card-meta">
+                  <span v-if="t.unitCodes.length" class="tag">{{ L.unit(t.unitCodes[0]) }}<template v-if="t.unitCodes.length > 1"> +{{ t.unitCodes.length - 1 }}</template></span>
+                  <span v-if="t.approvalMode === 'SELF'" class="tag self">BA tự duyệt</span>
+                  <span v-if="t.reopenCount" class="tag">Mở lại {{ t.reopenCount }}</span>
+                  <span v-if="t.alert" class="tag warn">{{ t.alert }}</span>
+                  <span v-if="t.overdue" class="tag warn">Quá hạn {{ fmtDay(t.dueDate) }}</span>
+                </div>
+                <div class="card-foot"><span>{{ L.person(t.assignee) || L.person(t.reporter) }}</span>
+                  <span v-if="t.status !== 'DONE'" class="hint" title="Thời gian ở bước này (giờ làm việc)">⏱ {{ fmtHours(t.ageHours, data.hoursPerDay) }}</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-if="!loading && !data.items.length" class="placeholder">Không có task nào.</div>
+        <transition-dialog v-if="dialog" :user="user" :catalog="catalog" :task="dialog.task" :action="dialog.action"
+          @done="onDone" @close="dialog = null"></transition-dialog>
+      </div>`,
+  };
+
+  // ---------- Hàng chờ của Team Lead ----------
+  const QUEUE_ACTIONS = {
+    approve: { to: 'TODO', label: 'Duyệt', comment: 'optional', fields: ['assignee', 'priority', 'dueDate'] },
+    reject: { to: 'NEED_INFO', label: 'Không duyệt', comment: 'required', fields: [], danger: true },
+    confirm: { to: 'DONE', label: 'Xác nhận hoàn thành', comment: 'optional', fields: [] },
+    giveBack: { to: 'TEST_FAIL', label: 'Không xác nhận, trả về DEV', comment: 'required', fields: [], danger: true },
+  };
+  const LeadQueueView = {
+    components: { TransitionDialog },
+    props: ['user', 'catalog'],
+    emits: ['open'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const tab = ref('approve');
+      const lists = reactive({ approve: { items: [], total: 0 }, confirm: { items: [], total: 0 }, self: { items: [], total: 0 } });
+      const loading = ref(false);
+      const selected = ref([]);
+      const busy = ref(false);
+      const dialog = ref(null);
+
+      function load() {
+        loading.value = true;
+        Promise.all([
+          api('tasks.list', { quick: 'myApproval', pageSize: 100, sort: 'created_asc' }),
+          api('tasks.list', { quick: 'myConfirm', pageSize: 100, sort: 'updated_desc' }),
+          api('tasks.list', { quick: 'selfApproved', pageSize: 100, sort: 'updated_desc' }),
+        ]).then(function (r) {
+          lists.approve = r[0]; lists.confirm = r[1]; lists.self = r[2];
+          selected.value = selected.value.filter(function (id) { return r[1].items.some(function (t) { return t.id === id; }); });
+        }).catch(function (e) { showToast(e.message, true); })
+          .finally(function () { loading.value = false; });
+      }
+      function act(t, k) { dialog.value = { task: t, action: QUEUE_ACTIONS[k] }; }
+      function onDone() { dialog.value = null; load(); }
+      const allOn = computed(function () { return lists.confirm.items.length > 0 && selected.value.length === lists.confirm.items.length; });
+      function toggleAll() { selected.value = allOn.value ? [] : lists.confirm.items.map(function (t) { return t.id; }); }
+      function confirmSelected() {
+        const items = lists.confirm.items.filter(function (t) { return selected.value.indexOf(t.id) >= 0; })
+          .map(function (t) { return { id: t.id, version: t.version }; });
+        if (!items.length || !window.confirm('Xác nhận hoàn thành ' + items.length + ' task đã chọn?')) return;
+        busy.value = true;
+        api('workflow.bulk', { to: 'DONE', items: items }).then(function (r) {
+          if (r.failed.length) showToast('Đã xác nhận ' + r.ok.length + ' task. Lỗi: ' + r.failed.map(function (x) { return x.message; }).join('; '), true);
+          else showToast('Đã xác nhận hoàn thành ' + r.ok.length + ' task');
+          selected.value = [];
+          load();
+        }).catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+
+      onMounted(load);
+      return { tab, lists, loading, selected, busy, dialog, allOn, L, fmtDate, fmtDay,
+        load, act, onDone, toggleAll, confirmSelected, open: function (id) { emit('open', id); } };
+    },
+    template: `
+      <div>
+        <div class="panel">
+          <div class="tabs">
+            <button :class="{ on: tab === 'approve' }" @click="tab = 'approve'">Chờ duyệt ({{ lists.approve.total }})</button>
+            <button :class="{ on: tab === 'confirm' }" @click="tab = 'confirm'">Chờ xác nhận hoàn thành ({{ lists.confirm.total }})</button>
+            <button :class="{ on: tab === 'self' }" @click="tab = 'self'">BA tự duyệt – theo dõi ({{ lists.self.total }})</button>
+            <span v-if="loading" class="hint" style="margin-left:auto;align-self:center">Đang tải…</span>
+          </div>
+
+          <template v-if="tab === 'approve'">
+            <div v-if="!lists.approve.items.length" class="placeholder">Không có yêu cầu nào chờ duyệt.</div>
+            <table v-else class="task-table">
+              <thead><tr><th>Mã</th><th>Tiêu đề</th><th class="hide-sm">Đơn vị</th><th class="hide-sm">BA gửi</th><th class="hide-sm">Gửi lúc</th><th></th></tr></thead>
+              <tbody>
+                <tr v-for="t in lists.approve.items" :key="t.id">
+                  <td class="mono"><button class="link" @click="open(t.id)">{{ t.id }}</button></td>
+                  <td><div class="t-title">{{ t.title }}</div><span v-if="t.type" class="tag">{{ L.type(t.type) }}</span>
+                    <span v-if="t.returnCount" class="tag warn">Đã trả về {{ t.returnCount }} lần</span></td>
+                  <td class="hide-sm">{{ t.unitCodes.map(L.unit).join(', ') }}</td>
+                  <td class="hide-sm">{{ L.person(t.reporter) }}</td>
+                  <td class="hide-sm hint">{{ fmtDate(t.updatedAt) }}</td>
+                  <td><div class="row-actions"><button class="small primary" @click="act(t, 'approve')">Duyệt</button>
+                    <button class="small danger" @click="act(t, 'reject')">Không duyệt</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+
+          <template v-else-if="tab === 'confirm'">
+            <div v-if="!lists.confirm.items.length" class="placeholder">Không có task nào chờ xác nhận.</div>
+            <template v-else>
+              <div class="list-head">
+                <label class="switch"><input type="checkbox" :checked="allOn" @change="toggleAll"> Chọn tất cả</label>
+                <button class="primary" :disabled="busy || !selected.length" @click="confirmSelected">Xác nhận hoàn thành {{ selected.length || '' }} task đã chọn</button>
+              </div>
+              <table class="task-table">
+                <thead><tr><th></th><th>Mã</th><th>Tiêu đề</th><th class="hide-sm">DEV</th><th class="hide-sm">BA test</th><th class="hide-sm">RPT</th><th></th></tr></thead>
+                <tbody>
+                  <tr v-for="t in lists.confirm.items" :key="t.id">
+                    <td><input type="checkbox" :value="t.id" v-model="selected" :aria-label="'Chọn ' + t.id"></td>
+                    <td class="mono"><button class="link" @click="open(t.id)">{{ t.id }}</button></td>
+                    <td><div class="t-title">{{ t.title }}</div><span class="hint">{{ t.unitCodes.map(L.unit).join(', ') }}</span>
+                      <span v-if="t.approvalMode === 'SELF'" class="tag self">BA tự duyệt</span>
+                      <span v-if="t.reopenCount" class="tag">Mở lại {{ t.reopenCount }}</span></td>
+                    <td class="hide-sm">{{ L.person(t.assignee) }}</td>
+                    <td class="hide-sm">{{ L.person(t.tester) }}</td>
+                    <td class="hide-sm mono">{{ t.rptCode }}</td>
+                    <td><div class="row-actions"><button class="small primary" @click="act(t, 'confirm')">Xác nhận</button>
+                      <button class="small danger" @click="act(t, 'giveBack')">Trả về DEV</button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
+          </template>
+
+          <template v-else>
+            <p class="hint">Task BA tự duyệt và giao DEV. Bạn chỉ cần theo dõi; cuối cùng vẫn cần bạn xác nhận hoàn thành.</p>
+            <div v-if="!lists.self.items.length" class="placeholder">Không có task tự duyệt nào đang mở.</div>
+            <table v-else class="task-table">
+              <thead><tr><th>Mã</th><th>Tiêu đề</th><th>Trạng thái</th><th class="hide-sm">BA</th><th class="hide-sm">DEV</th><th class="hide-sm">Hạn</th></tr></thead>
+              <tbody>
+                <tr v-for="t in lists.self.items" :key="t.id" class="clickable" @click="open(t.id)">
+                  <td class="mono">{{ t.id }}</td>
+                  <td><div class="t-title">{{ t.title }}</div></td>
+                  <td><span class="status-chip"><i :style="{ background: L.status(t.status).color }"></i>{{ L.status(t.status).name }}</span></td>
+                  <td class="hide-sm">{{ L.person(t.reporter) }}</td>
+                  <td class="hide-sm">{{ L.person(t.assignee) }}</td>
+                  <td class="hide-sm" :class="{ overdue: t.overdue }">{{ fmtDay(t.dueDate) || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+        </div>
+        <transition-dialog v-if="dialog" :user="user" :catalog="catalog" :task="dialog.task" :action="dialog.action"
+          @done="onDone" @close="dialog = null"></transition-dialog>
+      </div>`,
+  };
+
+  // ---------- Dashboard ----------
+  const DashboardView = {
+    props: ['user', 'catalog'],
+    emits: ['open'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const d = ref(null);
+      const unit = ref('');
+      const loading = ref(false);
+      function load() {
+        loading.value = true;
+        apiCached('report.dashboard', { unit: unit.value }, function (r) { d.value = r; })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { loading.value = false; });
+      }
+      const maxStatus = computed(function () {
+        return d.value ? Math.max.apply(null, [1].concat(d.value.byStatus.map(function (s) { return s.count; }))) : 1;
+      });
+      function unitName(c) { return L.unit(c); }
+      onMounted(load);
+      return { d, unit, loading, load, L, maxStatus, unitName, fmtDay, fmtHours, isDev: props.user.role === 'DEV',
+        open: function (id) { emit('open', id); } };
+    },
+    template: `
+      <div>
+        <div class="panel filters">
+          <div class="dash-filter">
+            <label for="db-unit" style="margin:0">Đơn vị</label>
+            <select id="db-unit" v-model="unit" @change="load" style="max-width:280px">
+              <option value="">Tất cả đơn vị</option>
+              <option v-for="u in catalog.units" :key="u.code" :value="u.code">{{ u.short }}</option>
+            </select>
+            <button class="small" @click="load" :disabled="loading">{{ loading ? 'Đang tải…' : '↻ Tải lại' }}</button>
+            <span v-if="isDev" class="hint">Số liệu task bạn được giao hoặc bạn tạo.</span>
+          </div>
+        </div>
+        <div v-if="!d" class="hint">Đang tải…</div>
+        <template v-else>
+          <div class="stat-row">
+            <div class="stat"><span class="k">Đang mở</span><b>{{ d.totals.open }}</b></div>
+            <div class="stat"><span class="k">Hoàn thành tháng {{ d.month.slice(5) }}</span><b>{{ d.totals.doneMonth }}</b></div>
+            <div class="stat"><span class="k">Tạo mới tháng {{ d.month.slice(5) }}</span><b>{{ d.totals.createdMonth }}</b></div>
+            <div class="stat" :class="{ bad: d.totals.overdue }"><span class="k">Quá hạn hoàn thành</span><b>{{ d.totals.overdue }}</b></div>
+            <div class="stat" :class="{ bad: d.totals.alerts }"><span class="k">Vượt ngưỡng DEV/BA</span><b>{{ d.totals.alerts }}</b></div>
+          </div>
+          <div class="dash-grid">
+            <div class="panel">
+              <h3>Task theo trạng thái</h3>
+              <p class="hint" style="margin-top:-6px">Hoàn thành: chỉ tính trong tháng này.</p>
+              <div v-for="s in d.byStatus" :key="s.code" class="hbar" :title="L.status(s.code).name + ': ' + s.count + ' task'">
+                <span class="hbar-label">{{ L.status(s.code).name }}</span>
+                <span class="hbar-track"><i v-if="s.count" :style="{ width: (s.count / maxStatus * 100) + '%', background: L.status(s.code).color }"></i></span>
+                <span class="hbar-val">{{ s.count }}</span>
+              </div>
+            </div>
+            <div class="panel">
+              <h3>Theo đơn vị (đang mở)</h3>
+              <div v-if="!d.byUnit.length" class="hint">Chưa có dữ liệu.</div>
+              <table v-else class="task-table compact">
+                <thead><tr><th>Đơn vị</th><th class="num">Đang mở</th><th class="num">Xong tháng này</th></tr></thead>
+                <tbody><tr v-for="u in d.byUnit.slice(0, 12)" :key="u.unit"><td>{{ unitName(u.unit) }}</td><td class="num">{{ u.open }}</td><td class="num">{{ u.doneMonth }}</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="panel">
+            <h3>Theo DEV</h3>
+            <div v-if="!d.byDev.length" class="hint">Chưa có task nào được giao.</div>
+            <table v-else class="task-table compact">
+              <thead><tr><th>DEV</th><th class="num">Chờ nhận</th><th class="num">Đang làm</th><th class="num">Test / sửa lỗi</th><th class="num">Chờ xác nhận</th><th class="num">Vượt ngưỡng</th><th class="num">Quá hạn</th><th class="num">Xong tháng này</th></tr></thead>
+              <tbody><tr v-for="r in d.byDev" :key="r.email">
+                <td>{{ L.person(r.email) }}</td><td class="num">{{ r.TODO }}</td><td class="num">{{ r.IN_PROGRESS }}</td><td class="num">{{ r.TESTING }}</td>
+                <td class="num">{{ r.VERIFY }}</td><td class="num" :class="{ overdue: r.alerts }">{{ r.alerts }}</td><td class="num" :class="{ overdue: r.overdue }">{{ r.overdue }}</td><td class="num">{{ r.doneMonth }}</td></tr></tbody>
+            </table>
+          </div>
+          <div v-if="!isDev" class="panel">
+            <h3>Theo BA (người tạo yêu cầu)</h3>
+            <table class="task-table compact">
+              <thead><tr><th>BA</th><th class="num">Nháp / chờ duyệt</th><th class="num">DEV đang xử lý</th><th class="num">Chờ test</th><th class="num">Tạo tháng này</th><th class="num">Xong tháng này</th></tr></thead>
+              <tbody><tr v-for="r in d.byBa" :key="r.email">
+                <td>{{ L.person(r.email) }}</td><td class="num">{{ r.approval }}</td><td class="num">{{ r.inDev }}</td><td class="num">{{ r.waitTest }}</td><td class="num">{{ r.createdMonth }}</td><td class="num">{{ r.doneMonth }}</td></tr></tbody>
+            </table>
+          </div>
+          <div class="dash-grid">
+            <div class="panel">
+              <h3>Vượt ngưỡng thời gian ({{ d.alerts.length }})</h3>
+              <div v-if="!d.alerts.length" class="hint">Không có task nào vượt ngưỡng.</div>
+              <table v-else class="task-table compact">
+                <tbody><tr v-for="t in d.alerts" :key="t.id" class="clickable" @click="open(t.id)">
+                  <td class="mono">{{ t.id }}</td><td><div class="t-title">{{ t.title }}</div><span class="tag warn">{{ t.alert }}</span> <span class="hint">{{ L.person(t.status === 'READY_TEST' ? t.tester : t.assignee) }}</span></td>
+                  <td class="num">{{ fmtHours(t.ageHours, d.hoursPerDay) }}</td></tr></tbody>
+              </table>
+            </div>
+            <div class="panel">
+              <h3>Quá hạn hoàn thành ({{ d.overdue.length }})</h3>
+              <div v-if="!d.overdue.length" class="hint">Không có task nào quá hạn.</div>
+              <table v-else class="task-table compact">
+                <tbody><tr v-for="t in d.overdue" :key="t.id" class="clickable" @click="open(t.id)">
+                  <td class="mono">{{ t.id }}</td><td><div class="t-title">{{ t.title }}</div><span class="hint">{{ L.status(t.status).name }} · {{ L.person(t.assignee) || 'chưa giao' }}</span></td>
+                  <td class="overdue">{{ fmtDay(t.dueDate) }}</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+          <p v-if="d.totals.legacy" class="hint">{{ d.totals.legacy }} task đang mở được chuyển từ Excel (không tính vào báo cáo thời gian).</p>
+        </template>
+      </div>`,
+  };
+
+  // ---------- Báo cáo thời gian thực hiện DEV/BA ----------
+  const TimeReportView = {
+    props: ['user', 'catalog'],
+    emits: ['open'],
+    setup(props, { emit }) {
+      const L = lookups(props.catalog);
+      const now = new Date();
+      const q = reactive({ month: now.getFullYear() + '-' + ('0' + (now.getMonth() + 1)).slice(-2), unit: '', type: '' });
+      const d = ref(null);
+      const loading = ref(false);
+      function load() {
+        loading.value = true;
+        api('report.time', Object.assign({}, q)).then(function (r) { d.value = r; })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { loading.value = false; });
+      }
+      const months = computed(function () {
+        const list = (d.value && d.value.months) || [];
+        return list.indexOf(q.month) >= 0 || !q.month ? list : [q.month].concat(list);
+      });
+      function st(s) {
+        if (!s || !s.n) return '—';
+        const hpd = d.value.hoursPerDay;
+        return fmtHours(s.avg, hpd) + ' · TV ' + fmtHours(s.median, hpd);
+      }
+      function pct(v) { return v === null || v === undefined ? '—' : String(v).replace('.', ',') + '%'; }
+      function num(v) { return v === null || v === undefined ? '—' : String(v).replace('.', ','); }
+      const exporting = ref('');
+      function exportMonth(format) {
+        if (!q.month) { showToast('Hãy chọn một tháng để xuất báo cáo tháng.', true); return; }
+        runExport('export.month', { format: format, month: q.month }, exporting);
+      }
+      onMounted(load);
+      return { q, d, loading, load, months, st, pct, num, L, fmtHours, isDev: props.user.role === 'DEV', exporting, exportMonth,
+        open: function (id) { emit('open', id); } };
+    },
+    template: `
+      <div>
+        <div class="panel filters">
+          <div class="dash-filter">
+            <select v-model="q.month" @change="load" aria-label="Tháng" style="max-width:170px">
+              <option value="">Tất cả các tháng</option>
+              <option v-for="m in months" :key="m" :value="m">Tháng {{ m.slice(5) }}/{{ m.slice(0, 4) }}</option>
+            </select>
+            <select v-model="q.unit" @change="load" aria-label="Đơn vị" style="max-width:240px">
+              <option value="">Tất cả đơn vị</option>
+              <option v-for="u in catalog.units" :key="u.code" :value="u.code">{{ u.short }}</option>
+            </select>
+            <select v-model="q.type" @change="load" aria-label="Loại" style="max-width:170px">
+              <option value="">Tất cả loại</option>
+              <option v-for="t in catalog.types" :key="t.code" :value="t.code">{{ t.name }}</option>
+            </select>
+            <button class="small" @click="load" :disabled="loading">{{ loading ? 'Đang tải…' : '↻ Tải lại' }}</button>
+            <span v-if="!isDev" class="export-btns">
+              <button class="small" :disabled="!!exporting || !q.month" @click="exportMonth('xlsx')">{{ exporting === 'xlsx' ? 'Đang xuất…' : '⬇ Báo cáo tháng (Excel)' }}</button>
+              <button class="small" :disabled="!!exporting || !q.month" @click="exportMonth('pdf')">{{ exporting === 'pdf' ? 'Đang xuất…' : '⬇ PDF' }}</button>
+            </span>
+          </div>
+          <p v-if="!isDev" class="hint" style="margin:8px 0 0">Báo cáo tháng gồm: Tổng hợp, Theo đơn vị, Theo DEV, Theo BA và danh sách <b>Nghiệm thu Outsource</b> (task Team Lead xác nhận trong tháng).</p>
+          <p class="hint" style="margin:8px 0 0">Chỉ tính giờ hành chính thứ 2–6, bỏ ngày nghỉ; 1 ngày = {{ d ? String(d.hoursPerDay).replace('.', ',') : '7,5' }} giờ.
+            "TB" = trung bình, "TV" = trung vị. Task chuyển từ Excel không được tính. Số liệu theo tháng tính theo lúc kết thúc mỗi bước.</p>
+        </div>
+        <div v-if="!d" class="hint">Đang tải…</div>
+        <template v-else>
+          <div class="panel">
+            <h3>{{ isDev ? 'Thời gian của tôi' : 'Theo DEV' }}</h3>
+            <div v-if="!d.dev.length" class="hint">Chưa có dữ liệu trong khoảng đã chọn.</div>
+            <div v-else class="table-wrap"><table class="task-table compact">
+              <thead><tr><th>DEV</th><th class="num">Nhận</th><th class="num">Hoàn thành</th><th>Nhận việc (TB · TV)</th><th>Thực hiện lần đầu</th><th>Sửa lỗi / task</th>
+                <th class="num">Đạt ngay lần test đầu</th><th class="num">Vòng sửa TB</th><th>Đang giữ lâu nhất</th></tr></thead>
+              <tbody><tr v-for="r in d.dev" :key="r.email">
+                <td><b>{{ r.name }}</b><div class="hint">đang giữ {{ r.openNow }} task</div></td>
+                <td class="num">{{ r.received }}</td><td class="num">{{ r.done }}</td>
+                <td>{{ st(r.pickup) }}</td><td>{{ st(r.implement) }}</td><td>{{ st(r.fix) }}</td>
+                <td class="num">{{ pct(r.firstPassRate) }}<div v-if="r.tested" class="hint">{{ r.tested }} lượt test OK</div></td>
+                <td class="num">{{ num(r.avgRounds) }}</td>
+                <td><button v-if="r.holding" class="link" @click="open(r.holding.id)">{{ r.holding.id }}</button>
+                  <span v-if="r.holding" class="hint">{{ L.status(r.holding.status).name }} · {{ fmtHours(r.holding.hours, d.hoursPerDay) }}</span>
+                  <span v-else class="hint">—</span></td>
+              </tr></tbody>
+            </table></div>
+          </div>
+          <div v-if="!isDev" class="panel">
+            <h3>Theo BA</h3>
+            <div v-if="!d.ba.length" class="hint">Chưa có dữ liệu trong khoảng đã chọn.</div>
+            <div v-else class="table-wrap"><table class="task-table compact">
+              <thead><tr><th>BA</th><th class="num">Yêu cầu tạo</th><th class="num">Tự duyệt / gửi Lead</th><th class="num">Tỷ lệ tự duyệt</th><th class="num">Bị Lead trả về</th>
+                <th>Thời gian test (TB · TV)</th><th>Bổ sung thông tin</th><th class="num">Đang chờ test</th></tr></thead>
+              <tbody><tr v-for="r in d.ba" :key="r.email">
+                <td><b>{{ r.name }}</b></td><td class="num">{{ r.created }}</td><td class="num">{{ r.self }} / {{ r.toLead }}</td>
+                <td class="num">{{ pct(r.selfRate) }}</td><td class="num">{{ r.returned }} <span class="hint">({{ pct(r.returnRate) }})</span></td>
+                <td>{{ st(r.test) }}<div v-if="r.test.n" class="hint">{{ r.test.n }} lượt test</div></td><td>{{ st(r.needInfo) }}</td>
+                <td class="num" :class="{ overdue: r.waitingTest }">{{ r.waitingTest }}</td>
+              </tr></tbody>
+            </table></div>
+          </div>
+          <div v-if="d.lead" class="panel">
+            <h3>Team Lead</h3>
+            <div class="hours-row">
+              <div><span class="k">Chờ duyệt (TB · TV)</span>{{ st(d.lead.approve) }} <span class="hint">({{ d.lead.approve.n }} lượt)</span></div>
+              <div><span class="k">Chờ xác nhận hoàn thành</span>{{ st(d.lead.confirm) }} <span class="hint">({{ d.lead.confirm.n }} lượt)</span></div>
+            </div>
+          </div>
+        </template>
+      </div>`,
+  };
+
+  // ---------- Admin danh mục (Team Lead) ----------
+  const ADMIN_FIELDS = {
+    units: [
+      { k: 'code', label: 'Mã', newOnly: true }, { k: 'full_name', label: 'Tên đầy đủ' }, { k: 'short_name', label: 'Tên ngắn' },
+      { k: 'aliases', label: 'Cách viết khác (cách nhau bởi ;)' }, { k: 'area', label: 'Khu vực' },
+      { k: 'owner_email', label: 'BA phụ trách', type: 'person' }, { k: 'active', label: 'Đang dùng', type: 'yn' },
+    ],
+    templates: [
+      { k: 'name', label: 'Tên mẫu phiếu / báo cáo' }, { k: 'type', label: 'Loại', type: 'type' }, { k: 'module', label: 'Phân hệ', type: 'module' },
+      { k: 'rpt_code', label: 'RPT code' }, { k: 'units_applied', label: 'Đơn vị áp dụng' }, { k: 'note', label: 'Ghi chú' },
+    ],
+    holidays: [{ k: 'date', label: 'Ngày', type: 'date', newOnly: true }, { k: 'name', label: 'Tên ngày nghỉ' }],
+  };
+  const AdminView = {
+    props: ['user', 'catalog'],
+    setup(props) {
+      const L = lookups(props.catalog);
+      const tab = ref('units');
+      const d = ref(null);
+      const edit = ref(null);
+      const busy = ref(false);
+      const cfg = reactive({});
+      function load() {
+        return api('admin.get').then(function (r) {
+          d.value = r;
+          r.config.forEach(function (c) { cfg[c.key] = c.value; });
+        }).catch(function (e) { showToast(e.message, true); });
+      }
+      function startNew() {
+        const row = {};
+        ADMIN_FIELDS[tab.value].forEach(function (f) { row[f.k] = f.type === 'yn' ? 'Y' : ''; });
+        edit.value = { isNew: true, row: row };
+      }
+      function startEdit(r) { edit.value = { isNew: false, row: Object.assign({}, r) }; }
+      function save() {
+        busy.value = true;
+        api('admin.save', { table: tab.value, isNew: edit.value.isNew, row: edit.value.row })
+          .then(function (r) { showToast(r && r.warning ? r.warning : 'Đã lưu', !!(r && r.warning)); edit.value = null; return load(); })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      function remove(key, label) {
+        if (!window.confirm('Xóa ' + label + '?')) return;
+        api('admin.remove', { table: tab.value, key: key }).then(function () { showToast('Đã xóa'); return load(); })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+      function saveCfg(c) {
+        busy.value = true;
+        api('admin.save', { table: 'config', row: { key: c.key, value: cfg[c.key] } })
+          .then(function (r) { showToast(r && r.warning ? r.warning : 'Đã lưu ' + c.key, !!(r && r.warning)); return load(); })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      function switchTab(t) { tab.value = t; edit.value = null; }
+      const people = computed(function () { return (props.catalog.people || []).filter(function (p) { return p.role !== 'DEV'; }); });
+      const tgToken = ref('');
+      function setTg(token, msg) {
+        busy.value = true;
+        api('admin.telegram', { token: token })
+          .then(function (r) {
+            tgToken.value = '';
+            props.catalog.telegramBot = r.bot;
+            showToast(r.configured ? msg + ' @' + r.bot : msg);
+            return load();
+          })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      function saveTg() { setTg(tgToken.value.trim(), 'Đã cài bot'); }
+      function removeTg() {
+        if (!window.confirm('Gỡ bot Telegram? Mọi người sẽ ngừng nhận thông báo Telegram cho tới khi cài lại.')) return;
+        setTg('', 'Đã gỡ bot Telegram');
+      }
+      onMounted(load);
+      return { tab, d, edit, busy, cfg, L, FIELDS: ADMIN_FIELDS, people, startNew, startEdit, save, remove, saveCfg, switchTab, fmtDay,
+        tgToken, saveTg, removeTg };
+    },
+    template: `
+      <div>
+        <div class="panel">
+          <div class="tabs">
+            <button :class="{ on: tab === 'units' }" @click="switchTab('units')">Đơn vị</button>
+            <button :class="{ on: tab === 'templates' }" @click="switchTab('templates')">Mẫu phiếu / báo cáo</button>
+            <button :class="{ on: tab === 'holidays' }" @click="switchTab('holidays')">Ngày nghỉ, ngày lễ</button>
+            <button :class="{ on: tab === 'config' }" @click="switchTab('config')">Giờ làm việc & cấu hình</button>
+            <button :class="{ on: tab === 'telegram' }" @click="switchTab('telegram')">Telegram</button>
+          </div>
+          <div v-if="!d" class="hint">Đang tải…</div>
+
+          <template v-else-if="tab === 'telegram'">
+            <p v-if="d.telegram && d.telegram.configured" class="tg-ok">✅ Bot đang dùng: <b>@{{ d.telegram.bot }}</b> – {{ d.telegram.connected }} thành viên đã kết nối.</p>
+            <p v-else class="hint">Chưa cài bot. Thành viên chỉ nhận email cho tới khi bạn cài bot.</p>
+            <ol class="tg-steps">
+              <li>Trong Telegram, mở <b>@BotFather</b> → gửi <span class="mono">/newbot</span> → đặt tên (ví dụ "Task HIS Đồng Tháp") và username kết thúc bằng <span class="mono">bot</span>.</li>
+              <li>BotFather trả về <b>token</b> dạng <span class="mono">123456789:AA…</span>. Dán vào ô dưới rồi bấm Lưu.</li>
+              <li>Báo cả nhóm vào <b>Cài đặt của tôi → Kết nối Telegram</b>.</li>
+            </ol>
+            <p class="hint">Token được giữ trong phần cấu hình bí mật của Apps Script (không ghi vào Google Sheet) và không hiển thị lại. Ai có token có thể gửi tin dưới tên bot – không chia sẻ token.</p>
+            <form class="tg-token" @submit.prevent="saveTg">
+              <input v-model="tgToken" type="password" autocomplete="off" placeholder="Dán token bot mới" aria-label="Token bot Telegram">
+              <button class="primary small" :disabled="busy || !tgToken.trim()">{{ busy ? 'Đang kiểm tra…' : 'Lưu' }}</button>
+              <button v-if="d.telegram && d.telegram.configured" type="button" class="small danger" :disabled="busy" @click="removeTg">Gỡ bot</button>
+            </form>
+          </template>
+
+          <template v-else-if="tab === 'config'">
+            <p class="hint">Nhắc việc, email buổi sáng & sao lưu tự động: <b :class="d.triggers ? '' : 'overdue'">{{ d.triggers ? 'đang bật' : 'chưa bật' }}</b>.
+              Bật/tắt trong Google Sheet: menu Quản lý task → Bật nhắc việc, email buổi sáng & sao lưu tự động.</p>
+            <table class="task-table compact">
+              <tbody><tr v-for="c in d.config" :key="c.key">
+                <td style="width:38%"><b class="mono">{{ c.key }}</b><div class="hint">{{ c.note }}</div></td>
+                <td><input v-model="cfg[c.key]" :aria-label="c.key"></td>
+                <td style="width:80px"><button class="small" :disabled="busy || cfg[c.key] === c.value" @click="saveCfg(c)">Lưu</button></td>
+              </tr></tbody>
+            </table>
+          </template>
+
+          <template v-else>
+            <div class="list-head">
+              <span class="hint" v-if="tab === 'units'">Đơn vị ngừng dùng sẽ không hiện trong ô chọn khi tạo task. "Cách viết khác" dùng khi chuyển dữ liệu Excel.</span>
+              <span class="hint" v-if="tab === 'holidays'">Ngày nghỉ không được tính vào thời gian thực hiện (kể cả ngày nghỉ bù).</span>
+              <span class="hint" v-if="tab === 'templates'">Danh mục mẫu phiếu/báo cáo đã từng làm, để tra cứu và tái sử dụng report.</span>
+              <button class="primary small" style="margin-left:auto" @click="startNew">+ Thêm</button>
+            </div>
+            <form v-if="edit" class="panel edit-box" @submit.prevent="save">
+              <div class="form-grid three">
+                <div v-for="f in FIELDS[tab]" :key="f.k">
+                  <label :for="'ad-' + f.k">{{ f.label }}</label>
+                  <select v-if="f.type === 'yn'" :id="'ad-' + f.k" v-model="edit.row[f.k]"><option value="Y">Có</option><option value="N">Ngừng dùng</option></select>
+                  <select v-else-if="f.type === 'person'" :id="'ad-' + f.k" v-model="edit.row[f.k]"><option value="">(không)</option>
+                    <option v-for="p in people" :key="p.email" :value="p.email">{{ p.name }}</option></select>
+                  <select v-else-if="f.type === 'type'" :id="'ad-' + f.k" v-model="edit.row[f.k]"><option value="">(không)</option>
+                    <option v-for="t in catalog.types" :key="t.code" :value="t.code">{{ t.name }}</option></select>
+                  <select v-else-if="f.type === 'module'" :id="'ad-' + f.k" v-model="edit.row[f.k]"><option value="">(không)</option>
+                    <option v-for="m in catalog.modules" :key="m" :value="m">{{ m }}</option></select>
+                  <input v-else :id="'ad-' + f.k" v-model="edit.row[f.k]" :type="f.type === 'date' ? 'date' : 'text'" :readonly="f.newOnly && !edit.isNew">
+                </div>
+              </div>
+              <div class="form-actions"><button type="button" @click="edit = null">Hủy</button><button class="primary" :disabled="busy">{{ busy ? 'Đang lưu…' : 'Lưu' }}</button></div>
+            </form>
+
+            <table v-if="tab === 'units'" class="task-table compact">
+              <thead><tr><th>Mã</th><th>Tên</th><th class="hide-sm">Cách viết khác</th><th class="hide-sm">BA phụ trách</th><th></th></tr></thead>
+              <tbody><tr v-for="u in d.units" :key="u.code" :class="{ muted: u.active === 'N' }">
+                <td class="mono">{{ u.code }}</td><td>{{ u.full_name }}<div class="hint">{{ u.short_name }}<span v-if="u.active === 'N'"> · ngừng dùng</span></div></td>
+                <td class="hide-sm hint">{{ u.aliases }}</td><td class="hide-sm">{{ L.person(u.owner_email) || '—' }}</td>
+                <td><button class="small" @click="startEdit(u)">Sửa</button></td></tr></tbody>
+            </table>
+            <table v-else-if="tab === 'templates'" class="task-table compact">
+              <thead><tr><th>Mã</th><th>Tên mẫu</th><th class="hide-sm">Loại</th><th class="hide-sm">RPT</th><th class="hide-sm">Đơn vị</th><th></th></tr></thead>
+              <tbody>
+                <tr v-if="!d.templates.length"><td colspan="6" class="hint">Chưa có mẫu nào.</td></tr>
+                <tr v-for="t in d.templates" :key="t.id">
+                <td class="mono">{{ t.id }}</td><td>{{ t.name }}<div class="hint">{{ t.module }}</div></td><td class="hide-sm">{{ L.type(t.type) }}</td>
+                <td class="hide-sm mono">{{ t.rpt_code }}</td><td class="hide-sm">{{ t.units_applied }}</td>
+                <td><div class="row-actions"><button class="small" @click="startEdit(t)">Sửa</button><button class="small danger" @click="remove(t.id, t.name)">Xóa</button></div></td></tr>
+              </tbody>
+            </table>
+            <table v-else class="task-table compact">
+              <thead><tr><th>Ngày</th><th>Tên</th><th></th></tr></thead>
+              <tbody>
+                <tr v-if="!d.holidays.length"><td colspan="3" class="hint">Chưa nhập ngày nghỉ nào.</td></tr>
+                <tr v-for="h in d.holidays" :key="h.date">
+                <td class="mono">{{ fmtDay(h.date) }}</td><td>{{ h.name }}</td>
+                <td><div class="row-actions"><button class="small" @click="startEdit(h)">Sửa</button><button class="small danger" @click="remove(h.date, fmtDay(h.date))">Xóa</button></div></td></tr>
+              </tbody>
+            </table>
+          </template>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Góp ý / Báo lỗi ----------
+  function clientInfo() {
+    const ua = navigator.userAgent || '';
+    const m = /(Edg|Chrome|Firefox|Safari)\/(\d+)/.exec(ua);
+    const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac/.test(ua) ? 'macOS' : 'Khác';
+    return (m ? (m[1] === 'Edg' ? 'Edge' : m[1]) + ' ' + m[2] : 'Trình duyệt khác') + ' · ' + os + ' · ' + window.innerWidth + 'x' + window.innerHeight;
+  }
+
+  const FeedbackDialog = {
+    props: ['pageLabel', 'taskId'],
+    emits: ['close', 'sent'],
+    setup(props, { emit }) {
+      const form = reactive({ kind: 'BUG', body: '', withTask: !!props.taskId });
+      const busy = ref(false);
+      function submit() {
+        busy.value = true;
+        api('feedback.add', { kind: form.kind, body: form.body, page: props.pageLabel, taskId: form.withTask ? props.taskId : '', clientInfo: clientInfo() })
+          .then(function (r) { showToast('Đã gửi ' + r.id + '. Cảm ơn bạn!'); emit('sent', r); emit('close'); })
+          .catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      return { form, busy, submit };
+    },
+    template: `
+      <div class="modal-back" @click.self="$emit('close')">
+        <form class="modal" @submit.prevent="submit">
+          <h3>Góp ý / Báo lỗi</h3>
+          <div class="hint">Trang: {{ pageLabel }}<span v-if="taskId"> · {{ taskId }}</span>. Thông tin trình duyệt được gửi kèm để dễ tìm lỗi.</div>
+          <div class="seg" role="radiogroup" aria-label="Loại">
+            <label><input type="radio" value="BUG" v-model="form.kind"> Báo lỗi</label>
+            <label><input type="radio" value="IDEA" v-model="form.kind"> Góp ý</label>
+            <label><input type="radio" value="QUESTION" v-model="form.kind"> Hỏi cách dùng</label>
+          </div>
+          <label for="fb-body">{{ form.kind === 'BUG' ? 'Bạn đã làm gì, thấy gì, mong đợi gì?' : 'Nội dung' }} *</label>
+          <textarea id="fb-body" v-model="form.body" rows="6" maxlength="3000" required
+            :placeholder="form.kind === 'BUG' ? 'Ví dụ: Bấm Đã xong & upcode ở task DTP-0012 thì báo lỗi …' : ''"></textarea>
+          <label v-if="taskId" class="check"><input type="checkbox" v-model="form.withTask"> Gắn với task {{ taskId }}</label>
+          <div class="form-actions"><button type="button" @click="$emit('close')">Hủy</button>
+            <button class="primary" :disabled="busy || form.body.trim().length < 5">{{ busy ? 'Đang gửi…' : 'Gửi' }}</button></div>
+        </form>
+      </div>`,
+  };
+
+  const FeedbackView = {
+    props: ['user', 'catalog'],
+    emits: ['open', 'new'],
+    setup(props) {
+      const L = lookups(props.catalog);
+      const d = ref(null);
+      const status = ref(props.user.role === 'LEAD' ? 'OPEN' : '');
+      const edit = ref(null);
+      const busy = ref(false);
+      function load() {
+        return api('feedback.list', { status: status.value }).then(function (r) { d.value = r; })
+          .catch(function (e) { showToast(e.message, true); });
+      }
+      function startEdit(f) { edit.value = { id: f.id, status: f.status === 'NEW' ? 'DOING' : f.status, reply: f.reply }; }
+      function save() {
+        busy.value = true;
+        api('feedback.update', edit.value).then(function (r) {
+          showToast(r.warning || (r.emailed ? 'Đã lưu và gửi email cho người góp ý' : 'Đã lưu'), !!r.warning);
+          edit.value = null; return load();
+        }).catch(function (e) { showToast(e.message, true); }).finally(function () { busy.value = false; });
+      }
+      onMounted(load);
+      return { d, status, edit, busy, L, load, startEdit, save, fmtDate };
+    },
+    template: `
+      <div class="panel">
+        <div class="list-head">
+          <select v-model="status" @change="load" aria-label="Lọc trạng thái">
+            <option value="">Tất cả</option>
+            <option value="OPEN">Chưa xử lý xong</option>
+            <option v-for="s in (d ? d.statuses : [])" :key="s.code" :value="s.code">{{ s.name }}</option>
+          </select>
+          <span v-if="d" class="hint">{{ d.canManage ? 'Tất cả thành viên' : 'Góp ý của bạn' }}: {{ d.total }}
+            <template v-for="s in d.statuses" :key="s.code"><span v-if="d.counts[s.code]"> · {{ s.name }} {{ d.counts[s.code] }}</span></template></span>
+          <button class="primary small" style="margin-left:auto" @click="$emit('new')">+ Gửi góp ý</button>
+        </div>
+        <div v-if="!d" class="hint">Đang tải…</div>
+        <div v-else-if="!d.items.length" class="hint">Không có góp ý nào.</div>
+        <div v-for="f in (d ? d.items : [])" :key="f.id" class="fb-item" :class="f.status">
+          <div class="fb-head">
+            <b class="mono">{{ f.id }}</b>
+            <span class="tag" :class="{ warn: f.kind === 'BUG' }">{{ f.kindLabel }}</span>
+            <span class="fb-status" :class="f.status">{{ f.statusLabel }}</span>
+            <span v-if="d.canManage">{{ L.person(f.email) || f.email }}</span>
+            <span class="hint">{{ fmtDate(f.createdAt) }} · {{ f.page }}</span>
+            <a v-if="f.taskId" class="link small" @click="$emit('open', f.taskId)">{{ f.taskId }}</a>
+            <button v-if="d.canManage && (!edit || edit.id !== f.id)" class="small" style="margin-left:auto" @click="startEdit(f)">Xử lý</button>
+          </div>
+          <div class="fb-body">{{ f.body }}</div>
+          <div v-if="d.canManage && f.clientInfo" class="hint">{{ f.clientInfo }}</div>
+          <div v-if="f.reply && (!edit || edit.id !== f.id)" class="fb-reply"><b>Team Lead trả lời</b> <span class="hint">{{ fmtDate(f.repliedAt) }}</span><div>{{ f.reply }}</div></div>
+          <form v-if="edit && edit.id === f.id" class="edit-box" @submit.prevent="save">
+            <div class="form-grid three">
+              <div><label :for="'fs-' + f.id">Trạng thái</label>
+                <select :id="'fs-' + f.id" v-model="edit.status"><option v-for="s in d.statuses" :key="s.code" :value="s.code">{{ s.name }}</option></select></div>
+            </div>
+            <label :for="'fr-' + f.id">Trả lời (gửi email cho người góp ý)</label>
+            <textarea :id="'fr-' + f.id" v-model="edit.reply" rows="3" maxlength="2000"></textarea>
+            <div class="form-actions"><button type="button" @click="edit = null">Hủy</button><button class="primary" :disabled="busy">{{ busy ? 'Đang lưu…' : 'Lưu' }}</button></div>
+          </form>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Hướng dẫn sử dụng (theo vai trò) ----------
+  const HelpView = {
+    props: ['user'],
+    emits: ['go', 'feedback'],
+    setup(props) {
+      const role = ref(props.user.role);
+      return { role };
+    },
+    template: `
+      <div class="help">
+        <div class="panel">
+          <div class="tabs">
+            <button :class="{ on: role === 'BA' }" @click="role = 'BA'">BA</button>
+            <button :class="{ on: role === 'DEV' }" @click="role = 'DEV'">DEV</button>
+            <button :class="{ on: role === 'LEAD' }" @click="role = 'LEAD'">Team Lead</button>
+          </div>
+          <h3>Quy trình chung</h3>
+          <ol class="flow">
+            <li><b>Nháp</b> — BA tạo yêu cầu</li>
+            <li><b>Chờ duyệt</b> — BA gửi Team Lead (hoặc BA <i>Tự duyệt & giao DEV</i>)</li>
+            <li><b>Chờ DEV</b> — đã có DEV phụ trách</li>
+            <li><b>Đang thực hiện</b> — DEV bấm <i>Thực hiện</i></li>
+            <li><b>Chờ BA test</b> — DEV bấm <i>Đã xong & upcode</i> (đã upcode site chính)</li>
+            <li><b>Kiểm tra OK / chưa OK</b> — BA test; chưa OK thì quay lại DEV <i>Nhận fix</i></li>
+            <li><b>Hoàn thành</b> — chỉ Team Lead xác nhận</li>
+          </ol>
+          <p class="hint">Thời gian được tính tự động theo giờ hành chính (thứ 2–6, trừ ngày nghỉ) — <b>bấm đúng nút ngay khi bắt đầu / xong việc</b> để số liệu đúng.</p>
+        </div>
+
+        <div class="panel" v-if="role === 'BA'">
+          <h3>Việc của BA</h3>
+          <ul>
+            <li><b>Tạo yêu cầu:</b> menu Danh sách task → <i>+ Tạo yêu cầu</i>. Điền Tình huống / Mong muốn / Đường dẫn chức năng; chọn một hoặc nhiều đơn vị. Dán ảnh bằng <kbd>Ctrl</kbd>+<kbd>V</kbd> ngay trên trang task.</li>
+            <li><b>Gửi duyệt:</b> <i>Gửi Team Lead duyệt</i> khi cần Lead quyết; <i>Tự duyệt & giao DEV</i> khi việc rõ ràng (nếu bạn được bật quyền). Yêu cầu bị Lead trả về thì sửa và <i>Gửi duyệt lại</i>.</li>
+            <li><b>Test:</b> khi task chuyển sang <i>Chờ BA test</i> (có email nhắc), test trên site chính rồi bấm <i>Kiểm tra OK</i> hoặc <i>Kiểm tra chưa OK</i> (bắt buộc ghi lỗi gặp phải). Nên test trong <b>1 ngày làm việc</b>.</li>
+            <li><b>Theo dõi:</b> Danh sách task → bộ lọc nhanh <i>Chờ tôi test</i>, <i>Bị trả về cần bổ sung</i>; Board Kanban để xem tổng thể.</li>
+          </ul>
+        </div>
+        <div class="panel" v-if="role === 'DEV'">
+          <h3>Việc của DEV</h3>
+          <ul>
+            <li><b>Nhận việc:</b> task giao cho bạn ở cột <i>Chờ DEV</i> (bộ lọc <i>Việc mới giao cho tôi</i>). Bấm <i>Thực hiện</i> khi <b>bắt đầu làm</b> — nên nhận trong <b>3 ngày làm việc</b>.</li>
+            <li><b>Xong:</b> upcode lên site chính rồi bấm <i>Đã xong & upcode</i>; ghi chú thay đổi vào bình luận nếu cần.</li>
+            <li><b>Bị trả lỗi:</b> task về <i>Kiểm tra chưa OK</i> kèm lý do; bấm <i>Nhận fix</i> khi bắt đầu sửa.</li>
+            <li>DEV không thấy yêu cầu chưa duyệt (Nháp, Chờ duyệt). Muốn báo Bug nội bộ thì tạo task loại Bug và gửi Team Lead duyệt.</li>
+          </ul>
+        </div>
+        <div class="panel" v-if="role === 'LEAD'">
+          <h3>Việc của Team Lead</h3>
+          <ul>
+            <li><b>Hàng chờ của tôi:</b> <i>Chờ duyệt</i> (Duyệt: chọn DEV, ưu tiên, hạn · Không duyệt: bắt buộc lý do), <i>Chờ xác nhận hoàn thành</i> (xác nhận nhiều task cùng lúc; chưa đạt thì trả về DEV kèm lý do).</li>
+            <li><b>Thành viên:</b> mời qua Gmail, đổi vai trò, khóa, bật/tắt quyền tự duyệt của BA.</li>
+            <li><b>Dashboard / Báo cáo thời gian:</b> task quá hạn, vượt ngưỡng, thời gian DEV/BA theo tháng.</li>
+            <li><b>Admin danh mục:</b> đơn vị, mẫu phiếu, ngày nghỉ, giờ làm việc, ngưỡng. <b>Góp ý / Báo lỗi:</b> xử lý và trả lời góp ý của thành viên.</li>
+            <li>Trong Google Sheet (menu <i>Quản lý task</i>): cấp quyền, bật nhắc việc & sao lưu, sao lưu ngay, chuyển dữ liệu Excel cũ.</li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h3>Thông báo & mẹo</h3>
+          <ul>
+            <li>Email <b>[Việc hôm nay]</b> mỗi sáng ngày làm việc liệt kê việc đang chờ bạn; email <b>[Nhắc việc]</b> khi task vượt ngưỡng. Tắt/bật ở <a class="link" @click="$emit('go', 'settings')">Cài đặt của tôi</a>.</li>
+            <li>Link trong email mở thẳng task. Nếu dùng nhiều tài khoản Google mà link báo "không thể mở tệp", hãy mở bằng cửa sổ ẩn danh hoặc xóa đoạn <span class="mono">/u/1</span> trong địa chỉ.</li>
+            <li>Không đưa thông tin bệnh nhân (họ tên, số hồ sơ…) vào ảnh chụp — hãy che trước khi dán.</li>
+            <li>Gặp lỗi hoặc có ý kiến: bấm <a class="link" @click="$emit('feedback')">Góp ý / Báo lỗi</a> ở góc trên bên phải mọi trang.</li>
+          </ul>
+        </div>
+      </div>`,
+  };
+
+  // ---------- Ứng dụng gốc ----------
+  const App = {
+    components: { LoginView, HomeView, PlaceholderView, MembersView, SettingsView, TaskListView, TaskFormView, TaskDetailView,
+      BoardView, LeadQueueView, DashboardView, TimeReportView, AdminView, FeedbackDialog, FeedbackView, HelpView },
+    setup() {
+      const state = ref('loading'); // loading | login | app
+      const user = ref(null);
+      const catalog = ref({ roles: [], statuses: [], units: [] });
+      const page = ref('home');
+      const inviteToken = ref(BOOT.invite || '');
+      const taskId = ref('');
+      const listState = ref(null); // giữ bộ lọc khi quay lại danh sách
+
+      const backTo = ref('list'); /* trang mở task: list | board | queue | dashboard | report */
+      const pendingTask = ref(BOOT.task || ''); /* link ?task=… trong email */
+      function openTask(id) {
+        if (['list', 'board', 'queue', 'dashboard', 'report', 'feedback'].indexOf(page.value) >= 0) backTo.value = page.value;
+        taskId.value = id; page.value = 'task';
+      }
+      function newTask() { page.value = 'new'; }
+      function toList() { page.value = 'list'; }
+      function goBack() { page.value = backTo.value; }
+      function onCreated(t) { backTo.value = 'list'; taskId.value = t.id; page.value = 'task'; }
+      const fbOpen = ref(false);
+      const fbKey = ref(0); /* tải lại danh sách góp ý sau khi gửi */
+      function onFeedbackSent() { if (page.value === 'feedback') fbKey.value++; }
+
+      const menu = computed(function () {
+        const items = [
+          { key: 'home', label: 'Trang chủ' },
+          { key: 'list', label: 'Danh sách task' },
+          { key: 'board', label: 'Board Kanban' },
+        ];
+        if (user.value && user.value.role === 'LEAD') items.push({ key: 'queue', label: 'Hàng chờ của tôi' });
+        items.push({ key: 'dashboard', label: 'Dashboard' });
+        items.push({ key: 'report', label: 'Báo cáo thời gian' });
+        if (user.value && user.value.role === 'LEAD') {
+          items.push({ key: 'members', label: 'Thành viên' });
+          items.push({ key: 'admin', label: 'Admin danh mục' });
+        }
+        items.push({ key: 'feedback', label: 'Góp ý / Báo lỗi' });
+        items.push({ key: 'help', label: 'Hướng dẫn' });
+        items.push({ key: 'settings', label: 'Cài đặt của tôi' });
+        return items;
+      });
+      const pageTitle = computed(function () {
+        if (page.value === 'task') return 'Chi tiết task';
+        if (page.value === 'new') return 'Tạo yêu cầu';
+        const m = menu.value.find(function (i) { return i.key === page.value; });
+        return m ? m.label : '';
+      });
+
+      // Lần mở trước đã có thông tin người dùng + danh mục → hiện app ngay, kiểm tra phiên ở nền.
+      const BOOT_KEY = 'dtp_boot';
+      function bootCache(v) {
+        try {
+          if (v === undefined) return JSON.parse(localStorage.getItem(BOOT_KEY) || 'null');
+          if (v === null) localStorage.removeItem(BOOT_KEY); else localStorage.setItem(BOOT_KEY, JSON.stringify(v));
+        } catch (e) { return null; }
+      }
+      function enterApp(d) {
+        user.value = d.user; catalog.value = d.catalog; state.value = 'app';
+        if (pendingTask.value) { openTask(pendingTask.value); pendingTask.value = ''; }
+      }
+      function loadMe(quiet) {
+        if (!quiet) state.value = 'loading';
+        return api('auth.me').then(function (d) {
+          bootCache({ user: d.user, catalog: d.catalog });
+          enterApp(d);
+        }).catch(function (e) {
+          if (!quiet || (e && e.code === 'AUTH')) { bootCache(null); state.value = 'login'; }
+        });
+      }
+
+      function onLoggedIn() {
+        inviteToken.value = '';
+        try { google.script.history.replace(null, {}, ''); } catch (e) { /* bỏ qua */ }
+        loadMe();
+      }
+
+      function toLogin() {
+        tokenStore.clear(); bootCache(null); viewCache.clear(); user.value = null; page.value = 'home'; state.value = 'login';
+      }
+
+      function logout() {
+        api('auth.logout').finally(toLogin);
+      }
+
+      authListeners.push(function () {
+        if (state.value === 'app') showToast('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', true);
+        toLogin();
+      });
+
+      onMounted(function () {
+        if (inviteToken.value) { tokenStore.clear(); state.value = 'login'; return; }
+        if (!tokenStore.get()) { state.value = 'login'; return; }
+        const cached = bootCache();
+        if (cached && cached.user && cached.catalog) { enterApp(cached); loadMe(true); } else loadMe();
+      });
+
+      return { state, user, catalog, page, menu, pageTitle, inviteToken, onLoggedIn, logout, toLogin, toast,
+        taskId, listState, backTo, openTask, newTask, toList, goBack, onCreated, fbOpen, fbKey, onFeedbackSent,
+        appName: BOOT.appName, version: BOOT.version };
+    },
+    template: `
+      <div v-if="state === 'loading'" class="boot-loading">Đang tải…</div>
+      <login-view v-else-if="state === 'login'" :invite-token="inviteToken" @logged-in="onLoggedIn"></login-view>
+      <div v-else class="shell">
+        <aside class="side">
+          <div class="brand">{{ appName }}</div>
+          <nav>
+            <a v-for="m in menu" :key="m.key" :class="{ active: page === m.key || (page === 'new' && m.key === 'list') || (page === 'task' && m.key === backTo) }" @click="page = m.key">
+              {{ m.label }} <span v-if="m.soon" class="soon">{{ m.soon }}</span>
+            </a>
+          </nav>
+          <div class="me"><b>{{ user.name }}</b>{{ user.roleLabel }} · {{ user.email }}<br>
+            <button class="link" style="padding:4px 0;color:#93c5fd" @click="logout">Đăng xuất</button>
+            <div class="hint" style="color:#64748b">v{{ version }}</div>
+          </div>
+        </aside>
+        <main class="main">
+          <div class="topbar"><h2>{{ pageTitle }}</h2>
+            <button class="small fb-btn" @click="fbOpen = true">Góp ý / Báo lỗi</button></div>
+          <div class="content">
+            <home-view v-if="page === 'home'" :user="user" :catalog="catalog" @go="page = $event" @create="newTask"></home-view>
+            <task-list-view v-else-if="page === 'list'" :user="user" :catalog="catalog" :initial="listState"
+              @open="openTask" @create="newTask" @state="listState = $event"></task-list-view>
+            <task-form-view v-else-if="page === 'new'" :user="user" :catalog="catalog" :task="null" @saved="onCreated" @cancel="toList"></task-form-view>
+            <task-detail-view v-else-if="page === 'task'" :key="taskId" :user="user" :catalog="catalog" :task-id="taskId" :back-label="(menu.find(m => m.key === backTo) || {}).label" @back="goBack" @deleted="goBack"></task-detail-view>
+            <board-view v-else-if="page === 'board'" :user="user" :catalog="catalog" @open="openTask"></board-view>
+            <lead-queue-view v-else-if="page === 'queue' && user.role === 'LEAD'" :user="user" :catalog="catalog" @open="openTask"></lead-queue-view>
+            <dashboard-view v-else-if="page === 'dashboard'" :user="user" :catalog="catalog" @open="openTask"></dashboard-view>
+            <time-report-view v-else-if="page === 'report'" :user="user" :catalog="catalog" @open="openTask"></time-report-view>
+            <admin-view v-else-if="page === 'admin' && user.role === 'LEAD'" :user="user" :catalog="catalog"></admin-view>
+            <members-view v-else-if="page === 'members'" :user="user" :catalog="catalog"></members-view>
+            <settings-view v-else-if="page === 'settings'" :user="user" :catalog="catalog" @user-updated="user = $event" @logged-out="toLogin"></settings-view>
+            <feedback-view v-else-if="page === 'feedback'" :key="fbKey" :user="user" :catalog="catalog" @open="openTask" @new="fbOpen = true"></feedback-view>
+            <help-view v-else-if="page === 'help'" :user="user" @go="page = $event" @feedback="fbOpen = true"></help-view>
+            <placeholder-view v-else :title="pageTitle" :week="(menu.find(m => m.key === page) || {}).soon"></placeholder-view>
+          </div>
+        </main>
+        <feedback-dialog v-if="fbOpen" :page-label="pageTitle" :task-id="page === 'task' ? taskId : ''" @close="fbOpen = false" @sent="onFeedbackSent"></feedback-dialog>
+      </div>
+      <div v-if="toast.text" class="toast" :class="{ err: toast.err }">{{ toast.text }}</div>`,
+  };
+
+  const vueApp = createApp(App);
+  vueApp.config.errorHandler = function (err, inst, info) {
+    console.error(err);
+    if (window.showFatal) window.showFatal('Vue [' + info + ']: ' + ((err && (err.stack || err.message)) || err));
+  };
+  vueApp.mount('#app');
+})();
+</script>

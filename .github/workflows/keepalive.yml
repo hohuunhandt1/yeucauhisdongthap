@@ -1,0 +1,27 @@
+# Gói Free của Supabase tạm dừng project sau 7 ngày không có truy cập.
+# Job này gọi API mỗi ngày để giữ project prod (và staging) hoạt động.
+# Cần khai báo GitHub Secrets: SUPABASE_URL_PROD, SUPABASE_ANON_KEY_PROD,
+# SUPABASE_URL_STAGING, SUPABASE_ANON_KEY_STAGING (để trống thì bỏ qua).
+name: Supabase keepalive
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # 08:17 giờ Việt Nam
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [PROD, STAGING]
+    steps:
+      - name: Ping ${{ matrix.env }}
+        env:
+          URL: ${{ secrets[format('SUPABASE_URL_{0}', matrix.env)] }}
+          KEY: ${{ secrets[format('SUPABASE_ANON_KEY_{0}', matrix.env)] }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Chưa cấu hình ${{ matrix.env }} – bỏ qua"; exit 0; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$URL/auth/v1/health" -H "apikey: $KEY")
+          echo "HTTP $code"
+          test "$code" = "200"
