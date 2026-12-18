@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 1: bản mẫu giao diện + dựng CSDL
 
-**Trạng thái:** chờ Team Lead duyệt
+**Trạng thái:** **đã duyệt 18/12/2026**: đồng ý cả 5 đề xuất mục 6; tài khoản Team Lead trên app mới là **`hohuunhandt@gmail.com`**. Làm Phần A (giao diện) trước.
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` (mục 2.5, 3, 4, 9) và cấu hình bản cũ `src/Config.gs`
 **Điều kiện bắt đầu (đã đủ):** repo GitHub, Supabase Singapore `jfxvzzegmbqavrrrkmgq`, Cloudflare Pages `yeucauhisdongthap.pages.dev`, CI và keepalive chạy xanh.
 
