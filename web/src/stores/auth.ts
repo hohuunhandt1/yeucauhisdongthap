@@ -89,7 +89,14 @@ export const useAuth = defineStore('auth', () => {
 
   /* ---------- Đăng nhập ---------- */
   async function sendOtp(email: string): Result {
-    const { error } = await sb().auth.signInWithOtp({ email: normEmail(email), options: { shouldCreateUser: false } })
+    const e = normEmail(email)
+    const ask = () => sb().auth.signInWithOtp({ email: e, options: { shouldCreateUser: false } })
+    let { error } = await ask()
+    // Người được mời chưa bấm link trong thư: xác nhận email (nếu lời mời còn hạn) rồi xin mã lại.
+    if (error?.code === 'signup_disabled') {
+      await sb().rpc('confirm_invited', { p_email: e })
+      ;({ error } = await ask())
+    }
     return error && !isHiddenOtpError(error) ? authErrorMessage(error) : ''
   }
   async function verifyOtp(email: string, token: string): Result {
