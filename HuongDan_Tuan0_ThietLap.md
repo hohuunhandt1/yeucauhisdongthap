@@ -152,6 +152,6 @@ Nếu bị chặn, chụp màn hình gửi tôi để chọn phương án dự p
 - [x] SMTP Gmail đã cấu hình, giới hạn 100 email/giờ, gửi thử thư mời thành công 18/12/2026 (gửi từ `hohuunhandt@gmail.com`)
   - Lưu ý: ô Password phải là **App Password 16 ký tự** do Google sinh (myaccount.google.com/apppasswords), không phải mật khẩu đăng nhập Gmail; dán liền, không dấu cách. Sai sẽ báo lỗi `535 Username and Password not accepted`.
 - [ ] OAuth Google đã nhập vào Supabase (hoặc dời sang Tuần 2)
-- [ ] `https://yeucauhisdongthap.pages.dev` mở được, chấm xanh Supabase
-- [ ] Keepalive chạy thử thành công
+- [x] `https://yeucauhisdongthap.pages.dev` mở được, chấm xanh Supabase (Cloudflare Pages nối repo, nhánh `main`; Preview dùng `VITE_APP_ENV=preview`)
+- [x] Keepalive chạy thử thành công (GitHub Secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY`; log `HTTP 200`)
 - [ ] Đã kiểm tra mạng tại ít nhất 1 đơn vị
