@@ -1,14 +1,18 @@
 @import 'tailwindcss';
+@import '@fontsource/be-vietnam-pro/400.css';
+@import '@fontsource/be-vietnam-pro/500.css';
+@import '@fontsource/be-vietnam-pro/600.css';
+@import '@fontsource/be-vietnam-pro/700.css';
 
 /* Chế độ tối bật bằng class .dark trên <html> */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * Design tokens – tông xanh nước biển theo logo VNPT.
- * brand-600 (#0072bc) là màu chính tạm thời; sẽ chỉnh theo file logo chính thức ở Tuần 1.
+ * Bộ thiết kế – tông xanh nước biển theo logo VNPT.
+ * brand-600 (#0072bc) là màu chính tạm thời; đổi theo file logo chính thức khi có.
  */
 @theme {
-  --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, Arial, sans-serif;
 
   --color-brand-50: #eef7fd;
   --color-brand-100: #d7ecfa;
@@ -21,24 +25,92 @@
   --color-brand-800: #064d7d;
   --color-brand-900: #0b4168;
   --color-brand-950: #082a46;
+}
 
-  /* 9 trạng thái workflow (kế thừa STATUS_SEED, tinh chỉnh theo tông xanh) */
-  --color-st-draft: #94a3b8;
-  --color-st-pending: #f59e0b;
-  --color-st-needinfo: #ef4444;
-  --color-st-todo: #3b82f6;
-  --color-st-inprogress: #6366f1;
-  --color-st-readytest: #0891b2;
-  --color-st-testfail: #dc2626;
-  --color-st-testok: #22c55e;
-  --color-st-done: #15803d;
+/* Màu bề mặt đổi theo sáng / tối, dùng như class Tailwind: bg-surface, text-muted, border-line… */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+}
+
+:root {
+  --canvas: #f4f7fa;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --line: #e2e8f0;
+  --ink: #1e293b;
+  --muted: #64748b;
+  /* 2 màu chuỗi biểu đồ (bảng màu tham chiếu đã kiểm tra mù màu) */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+
+  /* 9 trạng thái: màu chấm (đậm) và màu chữ trên nền nhạt – đạt tương phản WCAG AA */
+  --st-DRAFT: #64748b;            --st-DRAFT-fg: #475569;
+  --st-PENDING_APPROVAL: #d97706; --st-PENDING_APPROVAL-fg: #92400e;
+  --st-NEED_INFO: #ea580c;        --st-NEED_INFO-fg: #9a3412;
+  --st-TODO: #2563eb;             --st-TODO-fg: #1e40af;
+  --st-IN_PROGRESS: #4f46e5;      --st-IN_PROGRESS-fg: #3730a3;
+  --st-READY_TEST: #0891b2;       --st-READY_TEST-fg: #155e75;
+  --st-TEST_FAIL: #dc2626;        --st-TEST_FAIL-fg: #991b1b;
+  --st-TEST_OK: #16a34a;          --st-TEST_OK-fg: #166534;
+  --st-DONE: #047857;             --st-DONE-fg: #065f46;
+}
+
+.dark {
+  --canvas: #071a2b;
+  --surface: #0c2338;
+  --surface-2: #11304b;
+  --line: #1c3d5c;
+  --ink: #e2e8f0;
+  --muted: #94a3b8;
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+
+  --st-DRAFT-fg: #cbd5e1;
+  --st-PENDING_APPROVAL-fg: #fcd34d;
+  --st-NEED_INFO-fg: #fdba74;
+  --st-TODO-fg: #93c5fd;
+  --st-IN_PROGRESS-fg: #a5b4fc;
+  --st-READY_TEST-fg: #67e8f9;
+  --st-TEST_FAIL-fg: #fca5a5;
+  --st-TEST_OK-fg: #86efac;
+  --st-DONE-fg: #6ee7b7;
 }
 
 @layer base {
   html {
-    @apply bg-slate-50 text-slate-800 antialiased;
+    @apply bg-canvas text-ink antialiased;
+    color-scheme: light;
   }
   html.dark {
-    @apply bg-brand-950 text-slate-100;
+    color-scheme: dark;
+  }
+  body {
+    @apply text-sm;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-surface shadow-sm;
+  }
+  .field-label {
+    @apply mb-1.5 block text-[13px] font-medium text-ink;
+  }
+  .input {
+    @apply h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted/70 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 focus:outline-none disabled:opacity-60;
+  }
+  textarea.input {
+    @apply h-auto py-2 leading-relaxed;
+  }
+  .scroll-thin {
+    scrollbar-width: thin;
   }
 }
