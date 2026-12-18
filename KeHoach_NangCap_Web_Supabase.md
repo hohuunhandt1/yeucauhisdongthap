@@ -12,6 +12,7 @@
 - **Thiết kế lại toàn bộ giao diện** (mục 2.5).
 - Đăng nhập **3 cách: OTP email, email + mật khẩu, Google**. Người dùng tự đặt / đổi / quên mật khẩu (mục 2.6).
 - Địa chỉ **`yeucauhisdongthap.pages.dev`**; mọi tài khoản dịch vụ đứng tên **Team Lead**; tông màu **xanh nước biển theo logo VNPT**.
+- **Chỉ một môi trường production**, không có staging: Supabase project `odjynfsylrnwojyfrozc` (Singapore). Cách thử nghiệm an toàn xem mục 8.
 
 ---
 
@@ -78,7 +79,7 @@ Cả hai đều là **giới hạn của nền tảng** (Sheet không phải CSD
   - `Chart.js` (dashboard), `SheetJS/xlsx` (xuất Excel ngay trên trình duyệt), `vue-draggable-plus` (kéo thả Board).
 - **Đã chốt:** code trong **repo GitHub riêng tư**; mỗi lần push, Cloudflare Pages tự build và deploy.
   - Địa chỉ miễn phí **`yeucauhisdongthap.pages.dev`** (đã chốt), có HTTPS, CDN nhanh tại VN, không giới hạn băng thông.
-  - Nhánh `main` lên production; nhánh khác tự có link xem trước (preview) để thử trước khi đưa lên.
+  - Nhánh `main` lên production; nhánh khác tự có link xem trước (preview) để xem giao diện trước khi đưa lên. Preview dùng chung CSDL production, nên chỉ dùng để xem, không thao tác thử trên dữ liệu thật.
 
 ### 2.3 Gửi email và thông báo
 
@@ -202,7 +203,7 @@ Email mời → bấm link → trang "Kích hoạt tài khoản": xác nhận t�
 | `Repo.gs` (cache, snapshot, lock) | Lớp truy cập Sheet | **Bỏ** hoàn toàn | Bỏ |
 | `Setup.gs`, menu Sheet, `onEdit` | Tạo sheet, menu quản trị | File migration SQL (`supabase/migrations`) + seed | Thay thế |
 | `Migration.gs` | Chuyển task còn mở từ file Excel cũ (rà soát Y/N, chuẩn hóa đơn vị/người/ngày, quy đổi trạng thái, tách ghi chú thành comment) | Chuyển nguyên logic sang script Node `migrate-from-excel.ts`, đọc thẳng file `.xlsx` (mục 7) | Chuyển logic |
-| `LoadTest.gs` | Sinh dữ liệu thử 5.000 task, đo tốc độ | Script `seed-loadtest.ts` sinh 5.000–20.000 task giả lập trên staging (thay cho 5.000 dòng test trong Sheet) | Chuyển logic |
+| `LoadTest.gs` | Sinh dữ liệu thử 5.000 task, đo tốc độ | Script `seed-loadtest.ts` sinh 5.000–20.000 task giả lập (thay cho 5.000 dòng test trong Sheet); chạy trên project trước go-live rồi xóa sạch, sau go-live chỉ chạy trên Supabase cục bộ | Chuyển logic |
 | `App.js.html`, `Styles.html` | Toàn bộ giao diện Vue | **Thiết kế lại hoàn toàn** (mục 2.5); chỉ tham khảo nghiệp vụ và văn bản từ bản cũ | Viết mới |
 | `tests/*.js` | Test nghiệp vụ, workflow, tuần 4–6 | Chuyển sang **Vitest** (logic TS) + test SQL cho hàm workflow/RLS | Chuyển |
 
@@ -273,7 +274,8 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 
 **7.1 Dữ liệu test cho bản mới**
 - Script `seed-loadtest.ts` sinh dữ liệu giả lập theo đúng logic `LoadTest.gs`: task đi qua đủ các nhánh workflow, có `status_log`, comment, history, giờ làm việc hợp lệ.
-- Chạy trên project **staging** với 5.000 task (như bản cũ) và 20.000 task (đo chỉ tiêu mục 1.3). **Production không có dữ liệu test.**
+- **Trước go-live** (project còn trống): chạy thẳng trên project với 5.000 task (như bản cũ) và 20.000 task (đo chỉ tiêu mục 1.3). Mọi dòng test được đánh dấu (`legacy_ref = 'LOADTEST'`, email `@test.local`).
+- **Ngay trước go-live:** script `reset-before-golive.ts` xóa sạch dữ liệu test (task, nhật ký, file, tài khoản `@test.local`), chỉ giữ danh mục và cấu hình; báo cáo số dòng còn lại = 0. **Sau go-live không chạy dữ liệu test trên production.**
 
 **7.2 Danh mục và cấu hình:** chép từ Sheet sang (Units kèm bí danh, Templates, Holidays, Config đã chỉnh), hoặc dùng seed mặc định nếu Sheet chưa chỉnh gì.
 
@@ -282,7 +284,7 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 **7.4 Task thật từ file Excel cũ** (`Xử lý lỗi phiếu in, báo cáo OS DTP.xlsx`, kế thừa mục 7.1 kế hoạch cũ: chỉ chuyển task còn mở, ~283 ứng viên):
 1. Script `migrate-from-excel.ts` đọc thẳng file `.xlsx`, chuyển nguyên logic `Migration.gs`: gộp dòng trùng, chuẩn hóa đơn vị theo bí danh, chuẩn hóa ngày, quy đổi trạng thái, tách ghi chú `dd/MM/yyyy: …` thành comment, ghi `legacy_ref`.
 2. **Rà soát:** script xuất file `RaSoat_Migration.xlsx` có cột "Chuyển? (Y/N)" (dưới 6 tháng mặc định Y, trên 6 tháng mặc định N). BA đánh dấu, bạn chốt.
-3. Chạy thử trên staging → báo cáo đối soát → chạy trên production ngay trước go-live (sau khi đã mời đủ thành viên, để ánh xạ tên → tài khoản).
+3. Chạy thử (dry-run: chỉ xuất báo cáo, không ghi) → chạy thử thật rồi xóa → báo cáo đối soát → chạy chính thức ngay sau khi dọn dữ liệu test, trước go-live (sau khi đã mời đủ thành viên, để ánh xạ tên → tài khoản).
 4. Bước tùy chọn: nạp danh sách mẫu phiếu/RPT code từ các task đã hoàn thành vào `templates`.
 
 > Nếu trên Sheet Apps Script có lẫn dữ liệu thật (task tạo tay khi UAT) cần giữ, báo lại để thêm script chuyển riêng phần đó.
@@ -293,7 +295,7 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 
 | Việc | Cách làm |
 |---|---|
-| Môi trường | 2 project Supabase miễn phí: `staging` và `prod`. Nhánh `develop` deploy bản xem trước, nhánh `main` deploy production |
+| Môi trường | **Một project Supabase production** (`odjynfsylrnwojyfrozc`). Trước go-live: phát triển và chạy dữ liệu test thẳng trên đó, dọn sạch trước go-live. Sau go-live: migration chạy thử trên Supabase cục bộ (`npx supabase start`, cần Docker Desktop), sao lưu, rồi mới `db push`. Nhánh `main` deploy production; nhánh khác có link Preview chỉ để xem giao diện |
 | Thay đổi CSDL | File migration trong `supabase/migrations`, áp dụng bằng Supabase CLI; không sửa tay trên production |
 | Sao lưu | GitHub Actions 23h mỗi ngày: `pg_dump` → mã hóa → lưu artifact/branch riêng tư (giữ 30 bản, như `BACKUP_KEEP` cũ). File đính kèm sao lưu hằng tuần |
 | Giữ project hoạt động | GitHub Actions gọi API mỗi ngày |
@@ -325,8 +327,8 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 
 | Tuần | Công việc | Kết quả bàn giao |
 |---|---|---|
-| **0** (2–3 ngày) | Tạo repo GitHub riêng tư, 2 project Supabase (staging/prod, Singapore), kết nối Cloudflare Pages; App Password Gmail + SMTP; OAuth Client Google; khởi tạo Vite + Tailwind + shadcn-vue; **kiểm tra mạng bệnh viện truy cập được `*.pages.dev` / `*.supabase.co`** | URL web chạy được, CI xanh, gửi được email thử |
-| **1** | **Thiết kế giao diện:** design system + bản mẫu bấm thử được (Đăng nhập, Việc của tôi, Danh sách, Board, Chi tiết task, Form, Hàng chờ Lead, Dashboard, Cài đặt) với dữ liệu giả. Song song: schema + index + RLS + seed danh mục, hàm `work_hours`/`add_work_days` | **Bạn duyệt bản mẫu giao diện**; CSDL dựng xong trên staging |
+| **0** (2–3 ngày) | Tạo repo GitHub riêng tư, 1 project Supabase production (Singapore), kết nối Cloudflare Pages; App Password Gmail + SMTP; OAuth Client Google; khởi tạo Vite + Tailwind + shadcn-vue; **kiểm tra mạng bệnh viện truy cập được `*.pages.dev` / `*.supabase.co`** | URL web chạy được, CI xanh, gửi được email thử |
+| **1** | **Thiết kế giao diện:** design system + bản mẫu bấm thử được (Đăng nhập, Việc của tôi, Danh sách, Board, Chi tiết task, Form, Hàng chờ Lead, Dashboard, Cài đặt) với dữ liệu giả. Song song: schema + index + RLS + seed danh mục, hàm `work_hours`/`add_work_days` | **Bạn duyệt bản mẫu giao diện**; CSDL dựng xong trên Supabase |
 | **2** | Đăng nhập 3 cách (OTP, mật khẩu, Google) + Auth Hook chặn Gmail lạ; mời / kích hoạt tài khoản; quên mật khẩu; trang Bảo mật (đặt / đổi mật khẩu, liên kết Google, đăng xuất mọi nơi); Thành viên; Cài đặt; khung app (thanh bên, Ctrl+K, chuông) | Mời được thành viên, đăng nhập được bằng cả 3 cách, **trình duyệt nhiều tài khoản Google vẫn chạy** |
 | **3** | Danh sách (phân trang, lọc chip, lưu bộ lọc, tìm kiếm), Form tạo/sửa, Chi tiết task (ngăn kéo), đính kèm (dán Ctrl+V, nén ảnh), bình luận @, lịch sử; `seed-loadtest.ts` | Tạo và tra cứu task trên 5.000 task test |
 | **4** | Hàm `task_transition` (12 bước, quyền, version, SLA, task con, bucket giờ), xác nhận hàng loạt; Board Kanban + Realtime; Hàng chờ Team Lead; timeline thời gian; Trang chủ "Việc của tôi"; test workflow/RLS | Chạy hết vòng đời task, nhiều người thao tác đồng thời |
@@ -347,7 +349,9 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 | Email OTP vào Spam / Gmail chặn SMTP | Dùng App Password của tài khoản Lead; mẫu email đơn giản; hướng dẫn người dùng đánh dấu "Không phải spam"; dự phòng: nhận OTP qua Telegram cho người đã liên kết |
 | Mạng bệnh viện chặn `*.supabase.co` hoặc `*.pages.dev` | Kiểm tra ngay **tuần 0** tại 1–2 đơn vị; dự phòng đổi host (GitHub Pages / Netlify) |
 | Sai lệch khi chuyển logic workflow/giờ làm việc từ JS sang SQL | Chuyển nguyên test cũ (`workflow-tests`, `week4–6`) sang test mới, so kết quả 2 bản trên cùng dữ liệu |
-| Sai lệch dữ liệu khi chuyển task từ Excel | Chạy thử nhiều lần trên staging, báo cáo đối soát, giữ file Excel chỉ đọc để tra cứu |
+| Sai lệch dữ liệu khi chuyển task từ Excel | Chạy thử (dry-run) nhiều lần, báo cáo đối soát, giữ file Excel chỉ đọc để tra cứu |
+| Không có staging: lỗi migration hoặc thử nghiệm ảnh hưởng thẳng dữ liệu thật sau go-live | Sau go-live: thử migration trên Supabase cục bộ trước; sao lưu ngay trước mỗi lần `db push`; không chạy seed test; Preview chỉ để xem. Nếu cần môi trường thử sau này, tạo lại project thứ 2 (gói Free vẫn cho phép) |
+| Còn sót dữ liệu test khi go-live | Dữ liệu test được đánh dấu; script dọn dẹp báo cáo số dòng còn lại; Team Lead kiểm tra trước khi mời thành viên |
 | Người dùng đặt mật khẩu yếu, lộ mật khẩu | Chính sách mật khẩu tối thiểu; khuyến khích đăng nhập Google; Team Lead khóa tài khoản là hủy mọi phiên ngay |
 | Đăng nhập Google bằng Gmail khác email được mời | Thông báo rõ "Gmail này chưa được mời, hãy dùng email X hoặc nhờ Team Lead đổi email"; Lead sửa email thành viên được |
 | Giao diện mới làm người dùng bỡ ngỡ | Duyệt bản mẫu trước khi code; giữ tên gọi và nút bấm quen thuộc; trang Hướng dẫn và UAT trước go-live |
@@ -366,12 +370,13 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 | 1 | Nơi chạy web | **Cloudflare Pages**, repo GitHub **riêng tư** |
 | 2 | CSDL | **Supabase**, region Singapore |
 | 3 | Email OTP / lời mời / đặt lại mật khẩu / digest | **Gmail của Team Lead** qua SMTP + App Password |
-| 4 | Dữ liệu bản Apps Script | Chỉ ~5.000 dòng test tải: **không chuyển**, sinh lại dữ liệu test trên staging; task thật lấy từ file Excel (mục 7.4) |
+| 4 | Dữ liệu bản Apps Script | Chỉ ~5.000 dòng test tải: **không chuyển**, sinh lại dữ liệu test (dọn sạch trước go-live); task thật lấy từ file Excel (mục 7.4) |
 | 5 | Giao diện | **Thiết kế lại toàn bộ**, có bản mẫu để duyệt trước (mục 2.5) |
 | 6 | Đăng nhập | **OTP + email/mật khẩu + Google**; tự đặt, đổi, quên mật khẩu; chỉ người được mời (mục 2.6) |
 
 | 7 | Địa chỉ web | **`https://yeucauhisdongthap.pages.dev`** (tên project Cloudflare Pages: `yeucauhisdongthap`; nếu tên đã có người dùng thì báo lại trước khi chọn tên khác) |
-| 8 | Tài khoản đứng tên | **Tài khoản của Team Lead** sở hữu repo GitHub, Cloudflare, 2 project Supabase, OAuth Client Google và SMTP Gmail |
+| 8 | Tài khoản đứng tên | **Tài khoản của Team Lead** sở hữu repo GitHub, Cloudflare, project Supabase, OAuth Client Google và SMTP Gmail |
+| 10 | Môi trường | **Chỉ production**, không staging (project `odjynfsylrnwojyfrozc`); quy tắc thử nghiệm an toàn ở mục 7.1 và 8 |
 | 9 | Tông màu | **Xanh nước biển theo logo VNPT** (mục 2.5) |
 
 Mọi điểm đã chốt. Bắt đầu từ **Tuần 0** khi bạn duyệt bản kế hoạch này.

@@ -5,7 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_SUPABASE_URL: string
   /** Khóa công khai (anon / publishable) – an toàn khi đưa lên trình duyệt, dữ liệu được RLS bảo vệ */
   readonly VITE_SUPABASE_ANON_KEY: string
-  /** staging | prod – hiện nhãn môi trường trên giao diện */
+  /** local | preview | prod – hiện nhãn môi trường trên giao diện */
   readonly VITE_APP_ENV?: string
 }
 
