@@ -1,0 +1,7 @@
+# Cấu hình tối thiểu cho Supabase CLI (chạy trong GitHub Actions, xem .github/workflows/supabase.yml).
+# Cấu hình Auth (URL, OTP, mẫu email, hook) đặt trên Dashboard, ghi lại trong supabase/README.md.
+project_id = "yeucauhisdongthap"
+
+[functions.admin-members]
+# Hàm tự kiểm tra JWT bằng auth.getUser() và chỉ cho Team Lead; tắt kiểm tra ở cổng để tương thích khóa JWT kiểu mới.
+verify_jwt = false

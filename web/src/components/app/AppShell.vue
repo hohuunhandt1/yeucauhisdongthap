@@ -18,8 +18,19 @@ import { ROLE_LABELS, type Role } from '@/lib/domain'
 import { isDark, toggleTheme } from '@/lib/theme'
 import { timeAgo } from '@/lib/format'
 import { useProto } from '@/stores/proto'
+import { useAuth } from '@/stores/auth'
 
 const store = useProto()
+const auth = useAuth()
+/** Công tắc đổi vai trò giả chỉ còn khi chạy trên máy phát triển. */
+const devSwitcher = import.meta.env.DEV
+// Trang task còn dùng dữ liệu mẫu: xem theo đúng vai trò thật của người đăng nhập.
+watch(() => auth.profile?.role, (r) => r && store.me.role !== r && store.switchRole(r), { immediate: true })
+const showMockBanner = computed(() => !route.path.startsWith('/cai-dat'))
+async function logout() {
+  await auth.signOut()
+  await router.replace('/dang-nhap')
+}
 const route = useRoute()
 const router = useRouter()
 const collapsed = ref(localStorage.getItem('sidebar') === 'mini')
@@ -118,7 +129,7 @@ const roles: Role[] = ['LEAD', 'BA', 'DEV']
 
         <div class="ml-auto flex items-center gap-1 sm:gap-2">
           <!-- Chỉ có trong bản mẫu: xem giao diện theo vai trò -->
-          <div class="flex items-center gap-1 rounded-lg border border-dashed border-amber-400 bg-amber-50 p-0.5 dark:bg-amber-950/40" title="Bản mẫu: đổi vai trò để xem mỗi người thấy gì">
+          <div v-if="devSwitcher" class="flex items-center gap-1 rounded-lg border border-dashed border-amber-400 bg-amber-50 p-0.5 dark:bg-amber-950/40" title="Chỉ trên máy phát triển: đổi vai trò dữ liệu mẫu">
             <FlaskConical class="ml-1.5 hidden size-4 text-amber-700 sm:block dark:text-amber-400" />
             <button
               v-for="r in roles"
@@ -161,24 +172,27 @@ const roles: Role[] = ['LEAD', 'BA', 'DEV']
           </PopoverRoot>
 
           <DropdownMenuRoot>
-            <DropdownMenuTrigger class="rounded-full" aria-label="Tài khoản"><UserAvatar :id="store.me.id" size="md" /></DropdownMenuTrigger>
+            <DropdownMenuTrigger class="rounded-full" aria-label="Tài khoản"><UserAvatar :name="auth.profile?.name || auth.profile?.email" size="md" /></DropdownMenuTrigger>
             <DropdownMenuPortal>
               <DropdownMenuContent align="end" :side-offset="8" class="card z-50 w-64 p-1.5 shadow-xl">
                 <DropdownMenuLabel class="px-2.5 py-2">
-                  <div class="font-semibold">{{ store.me.name }}</div>
-                  <div class="text-xs text-muted">{{ store.me.email }} · {{ ROLE_LABELS[store.me.role] }}</div>
+                  <div class="font-semibold">{{ auth.profile?.name }}</div>
+                  <div class="text-xs text-muted">{{ auth.profile?.email }} · {{ auth.profile ? ROLE_LABELS[auth.profile.role] : '' }}</div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator class="my-1 h-px bg-line" />
                 <DropdownMenuItem class="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] outline-none data-highlighted:bg-surface-2" @select="router.push('/cai-dat')"><UserRound class="size-4" />Cài đặt của tôi</DropdownMenuItem>
                 <DropdownMenuItem class="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] outline-none data-highlighted:bg-surface-2" @select="router.push('/cai-dat?tab=bao-mat')"><Settings class="size-4" />Bảo mật &amp; mật khẩu</DropdownMenuItem>
                 <DropdownMenuSeparator class="my-1 h-px bg-line" />
-                <DropdownMenuItem class="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-red-700 outline-none data-highlighted:bg-red-50 dark:text-red-400 dark:data-highlighted:bg-red-950" @select="router.push('/dang-nhap')"><LogOut class="size-4" />Đăng xuất</DropdownMenuItem>
+                <DropdownMenuItem class="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[13px] text-red-700 outline-none data-highlighted:bg-red-50 dark:text-red-400 dark:data-highlighted:bg-red-950" @select="logout"><LogOut class="size-4" />Đăng xuất</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenuPortal>
           </DropdownMenuRoot>
         </div>
       </header>
 
+      <div v-if="showMockBanner" class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+        <b>Dữ liệu mẫu:</b> các trang task đang dùng dữ liệu giả để xem giao diện. Dữ liệu thật có từ Tuần 3.
+      </div>
       <main class="min-w-0 flex-1">
         <RouterView :key="store.me.id" />
       </main>

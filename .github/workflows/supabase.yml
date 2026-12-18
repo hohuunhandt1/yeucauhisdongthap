@@ -1,0 +1,60 @@
+# Chạy Supabase CLI trên máy Linux của GitHub (máy phát triển bị Windows Smart App Control chặn CLI).
+#  - Deploy Edge Functions khi supabase/functions/** đổi trên main, hoặc bấm tay "Run workflow".
+#  - Sinh kiểu TypeScript từ CSDL và mở pull request nếu web/src/types/db.ts thay đổi.
+# Cần secret SUPABASE_ACCESS_TOKEN (Team Lead tự tạo ở supabase.com/dashboard/account/tokens).
+name: Supabase
+
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/functions/**', 'supabase/config.toml']
+  workflow_dispatch:
+    inputs:
+      deploy_functions:
+        description: 'Deploy Edge Functions'
+        type: boolean
+        default: true
+      gen_types:
+        description: 'Sinh kiểu TypeScript và mở pull request'
+        type: boolean
+        default: true
+
+env:
+  PROJECT_REF: jfxvzzegmbqavrrrkmgq
+  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+
+jobs:
+  functions:
+    if: github.event_name == 'push' || inputs.deploy_functions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: supabase functions deploy admin-members --project-ref "$PROJECT_REF" --no-verify-jwt --use-api
+
+  types:
+    if: github.event_name == 'workflow_dispatch' && inputs.gen_types
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - run: |
+          mkdir -p web/src/types
+          {
+            echo '// File sinh tự động bởi .github/workflows/supabase.yml (supabase gen types). Không sửa tay.'
+            supabase gen types typescript --project-id "$PROJECT_REF" --schema public
+          } > web/src/types/db.ts
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: tu-dong/kieu-csdl
+          title: 'Cập nhật kiểu TypeScript từ CSDL'
+          commit-message: 'Cập nhật web/src/types/db.ts từ CSDL Supabase'
+          body: 'Sinh tự động bởi workflow Supabase (supabase gen types).'
+          add-paths: web/src/types/db.ts

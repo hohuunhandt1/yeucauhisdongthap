@@ -1,7 +1,3 @@
-<script setup lang="ts">
-import { RouterLink } from 'vue-router'
-</script>
-
 <template>
   <div class="grid min-h-dvh lg:grid-cols-[1fr_520px]">
     <div class="relative hidden overflow-hidden bg-brand-700 lg:block">
@@ -23,7 +19,7 @@ import { RouterLink } from 'vue-router'
       <div class="mx-auto w-full max-w-sm">
         <div class="mb-8 flex items-center gap-3 lg:hidden"><img src="/favicon.svg" alt="" class="size-10 rounded-xl" /><span class="font-semibold">Quản lý yêu cầu HIS – Đồng Tháp</span></div>
         <slot />
-        <p class="mt-10 text-center text-xs text-muted">Bản mẫu giao diện · <RouterLink to="/" class="underline">vào thẳng app</RouterLink></p>
+        <p class="mt-10 text-center text-xs text-muted">Nhóm HIS L2 Đồng Tháp · Cần hỗ trợ, liên hệ Team Lead</p>
       </div>
     </div>
   </div>

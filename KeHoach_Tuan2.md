@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 2: đăng nhập thật, mời thành viên, cài đặt
 
-**Trạng thái:** chờ duyệt (soạn 18/12/2026).
+**Trạng thái:** **đã duyệt 18/12/2026**: đồng ý cả 5 đề xuất mục 6.
 
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` mục 2.6 (đăng nhập), 6 (bảo mật), 9 (lộ trình Tuần 2); bản cũ `src/Auth.gs`, `src/UserService.gs`.
 **Điều kiện bắt đầu (đã đủ):** CSDL Tuần 1 đã chạy trên Supabase (bảng `profiles`, `invites`, RLS); bản mẫu giao diện đã duyệt; SMTP Gmail `hohuunhandt@gmail.com` gửi được email.
