@@ -1,6 +1,11 @@
 # Kế hoạch chi tiết Tuần 1: bản mẫu giao diện + dựng CSDL
 
 **Trạng thái:** **đã duyệt 18/12/2026**: đồng ý cả 5 đề xuất mục 6; tài khoản Team Lead trên app mới là **`hohuunhandt@gmail.com`**. Làm Phần A (giao diện) trước.
+
+**Kết quả (18/12/2026):**
+- Phần A: bản mẫu đã duyệt, gộp vào `main`.
+- Phần B: 9 migration đã chạy trên Supabase (thêm `0009_grants`: project mới không tự cấp quyền bảng). Test SQL 33/33 đạt, test Vitest giờ làm việc 17/17 đạt.
+- Thay đổi so với kế hoạch: Supabase CLI bị Windows Smart App Control chặn, nên migration được chạy bằng SQL Editor (phương án dự phòng mục 7). Việc sinh kiểu TypeScript (`supabase gen types`) dời sang Tuần 2, chạy bằng GitHub Actions.
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` (mục 2.5, 3, 4, 9) và cấu hình bản cũ `src/Config.gs`
 **Điều kiện bắt đầu (đã đủ):** repo GitHub, Supabase Singapore `jfxvzzegmbqavrrrkmgq`, Cloudflare Pages `yeucauhisdongthap.pages.dev`, CI và keepalive chạy xanh.
 
