@@ -7,7 +7,7 @@
 **Đã chốt (18/12/2026):**
 - Web chạy trên **Cloudflare Pages**, code trong **repo GitHub riêng tư**.
 - CSDL **Supabase**.
-- Email OTP/thông báo gửi bằng **Gmail của Team Lead** (SMTP + App Password).
+- Email OTP/thông báo gửi bằng **Gmail `hohuunhandt@gmail.com`** (SMTP + App Password; đổi từ `hohuunhandt1` ngày 18/12/2026).
 - Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải**, không có dữ liệu thật cần chuyển (mục 7).
 - **Thiết kế lại toàn bộ giao diện** (mục 2.5).
 - Đăng nhập **3 cách: OTP email, email + mật khẩu, Google**. Người dùng tự đặt / đổi / quên mật khẩu (mục 2.6).
@@ -85,7 +85,7 @@ Cả hai đều là **giới hạn của nền tảng** (Sheet không phải CSD
 
 | Loại | Kênh | Cách làm |
 |---|---|---|
-| OTP đăng nhập, lời mời, đặt lại mật khẩu | Email | Supabase Auth dùng **SMTP Gmail của Team Lead** (đã chốt; App Password, khoảng 500 người nhận/ngày, nhiều hơn mức 100/ngày của Apps Script hiện tại) |
+| OTP đăng nhập, lời mời, đặt lại mật khẩu | Email | Supabase Auth dùng **SMTP Gmail `hohuunhandt@gmail.com`** (đã chốt; App Password, khoảng 500 người nhận/ngày, nhiều hơn mức 100/ngày của Apps Script hiện tại) |
 | Digest 8h sáng, cảnh báo ngưỡng | Email | Edge Function gửi qua cùng SMTP |
 | Thông báo tức thời | **Telegram** | Edge Function gọi Bot API; dùng **webhook** thay cho cơ chế `poll()` hiện tại |
 | Zalo | Để sau | Giữ thiết kế adapter như cũ |
@@ -369,7 +369,7 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 |---|---|---|
 | 1 | Nơi chạy web | **Cloudflare Pages**, repo GitHub **riêng tư** |
 | 2 | CSDL | **Supabase**, region Singapore |
-| 3 | Email OTP / lời mời / đặt lại mật khẩu / digest | **Gmail của Team Lead** qua SMTP + App Password |
+| 3 | Email OTP / lời mời / đặt lại mật khẩu / digest | **Gmail `hohuunhandt@gmail.com`** qua SMTP + App Password (đổi từ `hohuunhandt1` ngày 18/12/2026) |
 | 4 | Dữ liệu bản Apps Script | Chỉ ~5.000 dòng test tải: **không chuyển**, sinh lại dữ liệu test (dọn sạch trước go-live); task thật lấy từ file Excel (mục 7.4) |
 | 5 | Giao diện | **Thiết kế lại toàn bộ**, có bản mẫu để duyệt trước (mục 2.5) |
 | 6 | Đăng nhập | **OTP + email/mật khẩu + Google**; tự đặt, đổi, quên mật khẩu; chỉ người được mời (mục 2.6) |

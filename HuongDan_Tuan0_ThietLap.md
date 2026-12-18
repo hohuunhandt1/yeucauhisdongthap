@@ -58,17 +58,19 @@ Copy-Item web\.env.example web\.env.local
 
 ## 4. Gmail: App Password cho SMTP
 
-1. Gmail Team Lead phải bật **Xác minh 2 bước**: https://myaccount.google.com/security
+Gmail gửi thư: **`hohuunhandt@gmail.com`** (đổi từ `hohuunhandt1@gmail.com` ngày 18/12/2026). App Password phải tạo **trên chính tài khoản này**; nên mở cửa sổ ẩn danh chỉ đăng nhập tài khoản đó.
+
+1. Gmail gửi thư phải bật **Xác minh 2 bước**: https://myaccount.google.com/security
 2. Tạo App Password: https://myaccount.google.com/apppasswords → tên `Supabase SMTP` → Google hiện mã 16 ký tự.
 3. Nhập **thẳng** vào Supabase: **Authentication → Emails → SMTP Settings** → *Enable custom SMTP*:
 
 | Trường | Giá trị |
 |---|---|
-| Sender email | Gmail Team Lead |
+| Sender email | `hohuunhandt@gmail.com` |
 | Sender name | `Quản lý yêu cầu HIS - Đồng Tháp` |
 | Host | `smtp.gmail.com` |
 | Port | `465` |
-| Username | Gmail Team Lead |
+| Username | `hohuunhandt@gmail.com` |
 | Password | App Password 16 ký tự (bỏ dấu cách) |
 
 4. Bấm **Save**. Mẫu nội dung email (OTP, mời, đặt lại mật khẩu) bằng tiếng Việt tôi sẽ soạn ở Tuần 2.
@@ -147,7 +149,7 @@ Nếu bị chặn, chụp màn hình gửi tôi để chọn phương án dự p
 - [x] Git đã cài, code nằm trên repo GitHub riêng tư
 - [x] Project Supabase production (Singapore), `web/.env.local` đã điền
 - [x] Đã tắt "Allow new users to sign up" (bật thêm "Allow manual linking")
-- [x] SMTP Gmail đã cấu hình, giới hạn 100 email/giờ, gửi thử thư mời thành công 18/12/2026
+- [x] SMTP Gmail đã cấu hình, giới hạn 100 email/giờ, gửi thử thư mời thành công 18/12/2026 (gửi từ `hohuunhandt@gmail.com`)
   - Lưu ý: ô Password phải là **App Password 16 ký tự** do Google sinh (myaccount.google.com/apppasswords), không phải mật khẩu đăng nhập Gmail; dán liền, không dấu cách. Sai sẽ báo lỗi `535 Username and Password not accepted`.
 - [ ] OAuth Google đã nhập vào Supabase (hoặc dời sang Tuần 2)
 - [ ] `https://yeucauhisdongthap.pages.dev` mở được, chấm xanh Supabase
