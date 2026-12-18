@@ -73,11 +73,22 @@ async function sendInvite(
   const { data, error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo, data: { name } })
   if (!error) return { userId: data.user.id, emailSent: true, expires }
 
-  // Người này đã có tài khoản Auth đã xác nhận (ví dụ từng kích hoạt rồi bị thu hồi):
-  // không gửi được email mời của Supabase, nhưng lời mời mới vẫn hiệu lực → họ đăng nhập bằng OTP để kích hoạt.
+  // Email đã có tài khoản Auth đã xác nhận → Supabase không gửi thư mời.
   if (/already.*registered|already exists/i.test(error.message)) {
     const existingId = await findAuthUserId(db, email)
     if (!existingId) throw error
+    // Tài khoản chưa từng hoạt động trong app (không có hồ sơ, hoặc hồ sơ chỉ ở trạng thái Đã mời):
+    // xóa tài khoản Auth cũ rồi mời lại để thư mời được gửi thật.
+    const { data: prof } = await db.from('profiles').select('status').eq('id', existingId).maybeSingle()
+    if (!prof || prof.status === 'INVITED') {
+      const { error: delErr } = await db.auth.admin.deleteUser(existingId)
+      if (delErr) throw delErr
+      const again = await db.auth.admin.inviteUserByEmail(email, { redirectTo, data: { name } })
+      if (again.error) throw again.error
+      return { userId: again.data.user.id, emailSent: true, expires }
+    }
+    // Từng là thành viên (đã bị thu hồi): giữ tài khoản và lịch sử; lời mời mới vẫn hiệu lực
+    // → họ đăng nhập bằng mã OTP để kích hoạt lại.
     await db.auth.admin.updateUserById(existingId, { ban_duration: 'none' }) // bỏ cấm nếu từng bị thu hồi
     return { userId: existingId, emailSent: false, expires }
   }
@@ -126,7 +137,12 @@ async function handle(db: SupabaseClient, actor: { id: string }, body: Record<st
       const p = await getProfile(db, body.id)
       if (p.status !== 'INVITED') throw new AppError('VALIDATION', 'Không có lời mời đang chờ cho thành viên này.')
       const r = await sendInvite(db, actor.id, normEmail(p.email), p.name, p.role, redirectTo)
-      await db.from('profiles').update({ invited_at: new Date().toISOString(), invited_by: actor.id }).eq('id', p.id)
+      // Tài khoản Auth có thể vừa được tạo lại (id mới) → ghi lại hồ sơ theo id trả về.
+      const { error } = await db.from('profiles').upsert({
+        id: r.userId, email: normEmail(p.email), name: p.name, role: p.role, status: 'INVITED',
+        can_self_approve: p.can_self_approve, invited_by: actor.id, invited_at: new Date().toISOString(),
+      })
+      if (error) throw error
       return { ok: true, emailSent: r.emailSent, expiresAt: r.expires }
     }
 
