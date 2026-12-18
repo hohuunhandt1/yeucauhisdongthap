@@ -12,7 +12,7 @@
 - **Thiết kế lại toàn bộ giao diện** (mục 2.5).
 - Đăng nhập **3 cách: OTP email, email + mật khẩu, Google**. Người dùng tự đặt / đổi / quên mật khẩu (mục 2.6).
 - Địa chỉ **`yeucauhisdongthap.pages.dev`**; mọi tài khoản dịch vụ đứng tên **Team Lead**; tông màu **xanh nước biển theo logo VNPT**.
-- **Chỉ một môi trường production**, không có staging: Supabase project `odjynfsylrnwojyfrozc` (Singapore). Cách thử nghiệm an toàn xem mục 8.
+- **Chỉ một môi trường production**, không có staging: Supabase project `jfxvzzegmbqavrrrkmgq` (Singapore). Cách thử nghiệm an toàn xem mục 8.
 
 ---
 
@@ -295,7 +295,7 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 
 | Việc | Cách làm |
 |---|---|
-| Môi trường | **Một project Supabase production** (`odjynfsylrnwojyfrozc`). Trước go-live: phát triển và chạy dữ liệu test thẳng trên đó, dọn sạch trước go-live. Sau go-live: migration chạy thử trên Supabase cục bộ (`npx supabase start`, cần Docker Desktop), sao lưu, rồi mới `db push`. Nhánh `main` deploy production; nhánh khác có link Preview chỉ để xem giao diện |
+| Môi trường | **Một project Supabase production** (`jfxvzzegmbqavrrrkmgq`). Trước go-live: phát triển và chạy dữ liệu test thẳng trên đó, dọn sạch trước go-live. Sau go-live: migration chạy thử trên Supabase cục bộ (`npx supabase start`, cần Docker Desktop), sao lưu, rồi mới `db push`. Nhánh `main` deploy production; nhánh khác có link Preview chỉ để xem giao diện |
 | Thay đổi CSDL | File migration trong `supabase/migrations`, áp dụng bằng Supabase CLI; không sửa tay trên production |
 | Sao lưu | GitHub Actions 23h mỗi ngày: `pg_dump` → mã hóa → lưu artifact/branch riêng tư (giữ 30 bản, như `BACKUP_KEEP` cũ). File đính kèm sao lưu hằng tuần |
 | Giữ project hoạt động | GitHub Actions gọi API mỗi ngày |
@@ -376,7 +376,7 @@ Bản Apps Script hiện chỉ có **~5.000 dòng dữ liệu test tải** (sinh
 
 | 7 | Địa chỉ web | **`https://yeucauhisdongthap.pages.dev`** (tên project Cloudflare Pages: `yeucauhisdongthap`; nếu tên đã có người dùng thì báo lại trước khi chọn tên khác) |
 | 8 | Tài khoản đứng tên | **Tài khoản của Team Lead** sở hữu repo GitHub, Cloudflare, project Supabase, OAuth Client Google và SMTP Gmail |
-| 10 | Môi trường | **Chỉ production**, không staging (project `odjynfsylrnwojyfrozc`); quy tắc thử nghiệm an toàn ở mục 7.1 và 8 |
+| 10 | Môi trường | **Chỉ production**, không staging (project `jfxvzzegmbqavrrrkmgq`); quy tắc thử nghiệm an toàn ở mục 7.1 và 8 |
 | 9 | Tông màu | **Xanh nước biển theo logo VNPT** (mục 2.5) |
 
 Mọi điểm đã chốt. Bắt đầu từ **Tuần 0** khi bạn duyệt bản kế hoạch này.

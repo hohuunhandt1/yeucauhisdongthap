@@ -39,11 +39,11 @@ Cài xong, **đóng và mở lại** Claude/PowerShell, rồi báo tôi. Tôi s�
 
 ## 3. Supabase: một project production (đã xong ✔)
 
-> **Đã chốt 18/12/2026:** chỉ dùng **một môi trường production**, không có staging. Project đã tạo: `odjynfsylrnwojyfrozc` (Singapore).
+> **Đã chốt 18/12/2026:** chỉ dùng **một môi trường production**, không có staging. Project đã tạo: `jfxvzzegmbqavrrrkmgq` (Singapore).
 
 1. Vào https://supabase.com → **Start your project** → đăng nhập bằng GitHub hoặc Gmail Team Lead.
 2. Tạo Organization (gói **Free**), tên ví dụ `HIS L2 Dong Thap`.
-3. Tạo **1 project**, region **Southeast Asia (Singapore)**. Nên đặt tên `yeucauhisdongthap`; nếu đã đặt tên khác (ví dụ `…-staging`), đổi trong **Project Settings → General → Project name**. Đổi tên không ảnh hưởng URL hay khóa.
+3. Tạo **1 project**, region **Southeast Asia (Singapore)**. ⚠️ Ô Region mặc định là **Auto**: Supabase có thể tự đặt ở châu Âu (lần tạo đầu tiên đã ra West EU – Ireland, phải tạo lại). Phải mở *Need a specific region?* và chọn đúng Singapore; region **không đổi được** sau khi tạo. Nên đặt tên `yeucauhisdongthap`; nếu đã đặt tên khác (ví dụ `…-staging`), đổi trong **Project Settings → General → Project name**. Đổi tên không ảnh hưởng URL hay khóa.
    - **Database Password:** bấm *Generate*, lưu vào trình quản lý mật khẩu. **Không gửi cho tôi.**
 4. Trong project: vào **Project Settings → API Keys** (hoặc *Data API*), lấy:
    - **Project URL** (`https://xxxx.supabase.co`)
@@ -83,7 +83,7 @@ Copy-Item web\.env.example web\.env.local
    - Bấm **Publish app** (chuyển sang *In production*). Với 3 scope cơ bản này, Google **không** yêu cầu thẩm định.
 3. **Clients → Create client** → loại **Web application**, tên `Supabase`:
    - **Authorized JavaScript origins:** `https://yeucauhisdongthap.pages.dev` và `http://localhost:5173`
-   - **Authorized redirect URIs:** `https://odjynfsylrnwojyfrozc.supabase.co/auth/v1/callback`
+   - **Authorized redirect URIs:** `https://jfxvzzegmbqavrrrkmgq.supabase.co/auth/v1/callback`
 4. Google hiện **Client ID** và **Client Secret**. Nhập **thẳng** vào Supabase: **Authentication → Sign In / Providers → Google** → Enable → dán Client ID, Client Secret → Save.
 
 ## 6. Cloudflare Pages: kết nối repo
@@ -108,7 +108,7 @@ Làm **sau** khi tôi đã đẩy code lên GitHub (bước 2).
 | Biến | Production | Preview |
 |---|---|---|
 | `NODE_VERSION` | `22` | `22` |
-| `VITE_SUPABASE_URL` | `https://odjynfsylrnwojyfrozc.supabase.co` | giống Production |
+| `VITE_SUPABASE_URL` | `https://jfxvzzegmbqavrrrkmgq.supabase.co` | giống Production |
 | `VITE_SUPABASE_ANON_KEY` | khóa `sb_publishable_…` | giống Production |
 | `VITE_APP_ENV` | `prod` | `preview` |
 
@@ -120,7 +120,7 @@ Làm **sau** khi tôi đã đẩy code lên GitHub (bước 2).
 
 Repo GitHub → **Settings → Secrets and variables → Actions → New repository secret**, tạo 2 secret:
 
-- `SUPABASE_URL` = `https://odjynfsylrnwojyfrozc.supabase.co`
+- `SUPABASE_URL` = `https://jfxvzzegmbqavrrrkmgq.supabase.co`
 - `SUPABASE_ANON_KEY` = khóa `sb_publishable_…`
 
 Job `Supabase keepalive` chạy 8h17 sáng mỗi ngày. Chạy thử ngay: tab **Actions → Supabase keepalive → Run workflow**.
@@ -139,15 +139,16 @@ Nếu bị chặn, chụp màn hình gửi tôi để chọn phương án dự p
 | Mục | Giá trị |
 |---|---|
 | Repo GitHub (riêng tư) | `https://github.com/hohuunhandt1/yeucauhisdongthap` |
-| Supabase **production** (môi trường duy nhất) | `https://odjynfsylrnwojyfrozc.supabase.co` (ref `odjynfsylrnwojyfrozc`), đã nối vào `web/.env.local`, kết nối OK ngày 18/12/2026 |
+| Supabase **production** (môi trường duy nhất) | `https://jfxvzzegmbqavrrrkmgq.supabase.co` (ref `jfxvzzegmbqavrrrkmgq`), đã nối vào `web/.env.local`, kết nối OK ngày 18/12/2026 |
 | Cloudflare Pages | _chưa tạo_ (`yeucauhisdongthap.pages.dev`) |
 
 ## Kết thúc Tuần 0 khi
 
 - [x] Git đã cài, code nằm trên repo GitHub riêng tư
 - [x] Project Supabase production (Singapore), `web/.env.local` đã điền
-- [ ] Đã tắt "Allow new users to sign up"
-- [ ] SMTP Gmail đã cấu hình
+- [x] Đã tắt "Allow new users to sign up" (bật thêm "Allow manual linking")
+- [x] SMTP Gmail đã cấu hình, giới hạn 100 email/giờ, gửi thử thư mời thành công 18/12/2026
+  - Lưu ý: ô Password phải là **App Password 16 ký tự** do Google sinh (myaccount.google.com/apppasswords), không phải mật khẩu đăng nhập Gmail; dán liền, không dấu cách. Sai sẽ báo lỗi `535 Username and Password not accepted`.
 - [ ] OAuth Google đã nhập vào Supabase (hoặc dời sang Tuần 2)
 - [ ] `https://yeucauhisdongthap.pages.dev` mở được, chấm xanh Supabase
 - [ ] Keepalive chạy thử thành công

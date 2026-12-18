@@ -2,7 +2,7 @@
 
 Cấu hình và mã phía Supabase, quản lý bằng Supabase CLI (`npx supabase …`).
 
-**Môi trường:** chỉ có **một project production**, ref `odjynfsylrnwojyfrozc` (Singapore).
+**Môi trường:** chỉ có **một project production**, ref `jfxvzzegmbqavrrrkmgq` (Singapore).
 
 | Thư mục | Nội dung | Tuần |
 |---|---|---|
@@ -14,7 +14,7 @@ Nguyên tắc:
 - **Không sửa schema bằng tay trên Dashboard.** Mọi thay đổi là một file trong `migrations/`, áp dụng bằng:
 
 ```powershell
-npx supabase link --project-ref odjynfsylrnwojyfrozc
+npx supabase link --project-ref jfxvzzegmbqavrrrkmgq
 npx supabase db push
 ```
 
