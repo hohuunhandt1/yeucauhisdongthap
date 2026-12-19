@@ -146,11 +146,11 @@ async function sendReset() {
     <!-- Quên mật khẩu -->
     <template v-if="mode === 'forgot'">
       <button class="mb-6 inline-flex items-center gap-1 text-[13px] text-muted hover:text-ink" @click="switchMode('password')"><ArrowLeft class="size-4" />Quay lại</button>
-      <h1 class="text-2xl font-bold">Quên mật khẩu</h1>
+      <h1 class="text-3xl font-bold">Quên mật khẩu</h1>
       <template v-if="!resetSent">
         <p class="mt-2 text-muted">Nhập email đã được mời. Chúng tôi gửi link đặt lại mật khẩu (hiệu lực 15 phút).</p>
         <form class="mt-6 space-y-4" @submit.prevent="sendReset">
-          <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-11" placeholder="ten@gmail.com" autocomplete="email" /></label>
+          <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-12 text-base" placeholder="ten@gmail.com" autocomplete="email" /></label>
           <UiButton type="submit" variant="primary" size="lg" class="w-full" :disabled="!emailOk || busy">{{ busy ? 'Đang gửi…' : 'Gửi link đặt lại' }}</UiButton>
         </form>
         <p class="mt-4 text-[13px] text-muted">Hoặc đăng nhập bằng <button class="text-brand-700 hover:underline dark:text-brand-300" @click="switchMode('otp')">mã qua email</button>, rồi đặt mật khẩu mới trong Cài đặt → Bảo mật.</p>
@@ -161,19 +161,27 @@ async function sendReset() {
     </template>
 
     <template v-else>
-      <h1 class="text-2xl font-bold">Đăng nhập</h1>
-      <p class="mt-2 text-muted">Chỉ tài khoản được Team Lead mời mới đăng nhập được.</p>
+      <h1 class="text-center text-3xl font-bold">Đăng nhập</h1>
+      <p class="mt-2 text-center text-muted">Chỉ tài khoản được Team Lead mời mới đăng nhập được.</p>
       <div v-if="info && mode === 'otp' && step === 'email'" class="mt-4 flex gap-2 rounded-lg bg-brand-50 p-3 text-[13px] text-brand-900 dark:bg-brand-900 dark:text-brand-100">
         <Info class="mt-0.5 size-4 shrink-0" /><span>{{ info }}</span>
       </div>
 
-      <div class="mt-6 grid grid-cols-2 gap-1 rounded-lg bg-surface-2 p-1">
+      <!-- Cách chính: Google -->
+      <div class="mt-8">
+        <GoogleButton big :disabled="busy" @click="google">Tiếp tục với Google</GoogleButton>
+        <p class="mt-2.5 text-center text-xs text-muted">Chọn đúng Gmail đã được mời. Google sẽ hỏi bạn chọn tài khoản.</p>
+      </div>
+
+      <div class="my-7 flex items-center gap-3 text-xs text-muted"><span class="h-px flex-1 bg-line"></span>hoặc dùng email<span class="h-px flex-1 bg-line"></span></div>
+
+      <div class="grid grid-cols-2 gap-1 rounded-lg bg-surface-2 p-1">
         <button v-for="[k, l] in ([['otp', 'Mã qua email'], ['password', 'Mật khẩu']] as const)" :key="k" class="rounded-md py-2 text-[13px] font-medium" :class="mode === k ? 'bg-surface shadow-sm' : 'text-muted'" @click="switchMode(k)">{{ l }}</button>
       </div>
 
       <!-- OTP -->
-      <form v-if="mode === 'otp' && step === 'email'" class="mt-5 space-y-4" @submit.prevent="sendOtp">
-        <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-11" placeholder="ten@gmail.com" autocomplete="email" /></label>
+      <form v-if="mode === 'otp' && step === 'email'" class="mt-4 space-y-4" @submit.prevent="sendOtp">
+        <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-12 text-base" placeholder="ten@gmail.com" autocomplete="email" /></label>
         <UiButton type="submit" variant="primary" size="lg" class="w-full" :disabled="!emailOk || busy">{{ busy ? 'Đang gửi…' : 'Gửi mã đăng nhập' }}</UiButton>
       </form>
       <div v-else-if="mode === 'otp'" class="mt-5">
@@ -188,7 +196,7 @@ async function sendReset() {
             inputmode="numeric"
             autocomplete="one-time-code"
             maxlength="6"
-            class="input h-13 w-12 text-center text-xl font-semibold"
+            class="input h-14 w-0 min-w-0 flex-1 px-0 text-center text-2xl font-semibold"
             :aria-label="`Số thứ ${i + 1}`"
             :disabled="busy"
             @input="onCode(i, $event)"
@@ -205,19 +213,16 @@ async function sendReset() {
       </div>
 
       <!-- Mật khẩu -->
-      <form v-else class="mt-5 space-y-4" @submit.prevent="signInPassword">
-        <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-11" autocomplete="email" /></label>
+      <form v-else class="mt-4 space-y-4" @submit.prevent="signInPassword">
+        <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-12 text-base" autocomplete="email" /></label>
         <label class="block">
           <span class="field-label">Mật khẩu</span>
-          <input v-model="password" type="password" class="input h-11" autocomplete="current-password" />
+          <input v-model="password" type="password" class="input h-12 text-base" autocomplete="current-password" />
         </label>
         <UiButton type="submit" variant="primary" size="lg" class="w-full" :disabled="!emailOk || !password || busy">{{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}</UiButton>
         <p class="text-center text-[13px]"><button type="button" class="text-brand-700 hover:underline dark:text-brand-300" @click="switchMode('forgot')">Quên mật khẩu?</button></p>
       </form>
 
-      <div class="my-6 flex items-center gap-3 text-xs text-muted"><span class="h-px flex-1 bg-line"></span>hoặc<span class="h-px flex-1 bg-line"></span></div>
-      <GoogleButton :disabled="busy" @click="google" />
-      <p class="mt-3 text-center text-xs text-muted">Gmail phải trùng email được mời. Google sẽ hỏi bạn chọn tài khoản.</p>
     </template>
   </AuthLayout>
 </template>
