@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { AlertOctagon, CheckCircle2, Flame, FolderOpen, Info, Loader2, PlusCircle, Printer } from 'lucide-vue-next'
+import { AlertOctagon, CheckCircle2, Download, Flame, FolderOpen, Info, Loader2, PlusCircle, Printer } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
@@ -10,6 +10,10 @@ import { STATUS_BY_CODE, TASK_TYPES, UNITS, UNIT_BY_CODE } from '@/lib/domain'
 import { fmtDate, fmtHours } from '@/lib/format'
 import { monthLabel, reportDashboard, reportTime, type Stats } from '@/api/reports'
 import { useAuth } from '@/stores/auth'
+import { usePeople } from '@/stores/people'
+import { useUi } from '@/stores/ui'
+import { searchTasks } from '@/api/tasks'
+import { baSheet, devSheet, download, overviewSheet, taskSheet, type ExportTask } from '@/lib/excel'
 
 /** Dashboard: Tổng quan (task đang mở, theo người / đơn vị, vượt ngưỡng, quá hạn) và Thời gian xử lý theo tháng. */
 const auth = useAuth()
@@ -46,6 +50,45 @@ const byUnit = computed(() => (d.value?.by_unit ?? []).filter((u) => u.open).sli
 const maxUnit = computed(() => Math.max(1, ...byUnit.value.map((x) => x.open)))
 const unitName = (c: string) => UNIT_BY_CODE[c]?.short ?? c
 const printPage = () => window.print()
+
+/* ---------- Xuất Excel báo cáo tháng: Tổng quan (hiện tại), DEV, BA + Team Lead, task tạo trong tháng ---------- */
+const people = usePeople()
+const ui = useUi()
+const exporting = ref(false)
+async function exportMonth() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    await people.load()
+    const m = month.value
+    const name = (id: string | null) => people.displayName(id)
+    const [ov, tr] = await Promise.all([
+      reportDashboard({ unit: tUnit.value || undefined }),
+      reportTime({ month: m || undefined, unit: tUnit.value || undefined, type: tType.value || undefined }),
+    ])
+    const q: Record<string, unknown> = { export: true, sort: 'created_asc' }
+    if (m) {
+      const [y, mo] = m.split('-').map(Number)
+      q.from = `${m}-01`
+      q.to = `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`
+    }
+    if (tUnit.value) q.unit = [tUnit.value]
+    if (tType.value) q.type = [tType.value]
+    const tasks = await searchTasks(q)
+    const period = m ? monthLabel(m) : 'Tất cả thời gian'
+    const list = taskSheet(tasks.items as unknown as ExportTask[], ['status', 'type', 'unit', 'priority', 'reporter', 'assignee', 'tester', 'due', 'created'], name)
+    list.sheet = m ? 'Task tạo trong tháng' : 'Tất cả task'
+    await download(
+      [overviewSheet(ov, `Tổng quan hiện tại (${new Date().toLocaleDateString('vi-VN')})${tUnit.value ? ' – ' + unitName(tUnit.value) : ''}`, name), devSheet(tr, name), ...(isDev.value ? [] : [baSheet(tr, name)]), list],
+      `Bao cao ${m || 'tat ca'}${tUnit.value ? ' ' + tUnit.value : ''}`,
+    )
+    ui.toast(`Đã xuất báo cáo ${period.toLowerCase()}.`)
+  } catch (e) {
+    ui.toast((e as Error).message || 'Xuất Excel không thành công.', 'error')
+  } finally {
+    exporting.value = false
+  }
+}
 const openTask = (id: string) => router.push({ query: { ...route.query, task: id } })
 
 /* ---------- Thời gian xử lý ---------- */
@@ -79,6 +122,7 @@ const pct = (x: number | null) => (x === null ? '—' : `${Number(x).toLocaleStr
       </div>
       <div class="ml-auto flex gap-2 print:hidden">
         <UiButton size="sm" title="In hoặc lưu PDF (khổ A4 ngang)" @click="printPage"><Printer />In / PDF</UiButton>
+        <UiButton size="sm" :disabled="exporting" title="Báo cáo theo tháng / đơn vị / loại đang chọn ở tab Thời gian xử lý: Tổng quan, DEV, BA + Team Lead, task tạo trong tháng" @click="exportMonth"><Loader2 v-if="exporting" class="animate-spin" /><Download v-else />Xuất Excel báo cáo</UiButton>
       </div>
     </div>
 
