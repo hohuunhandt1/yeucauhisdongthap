@@ -216,5 +216,5 @@ Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đ
 
 ### 9.4 Ghi chú
 
-- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015 , DTP-5016, DTP-5017. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
+- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015, DTP-5016 và DTP-5017. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
 - Board, Hàng chờ, Trang chủ, Báo cáo vẫn là dữ liệu mẫu (có dòng nhắc "Dữ liệu mẫu"), chuyển sang dữ liệu thật ở Tuần 4–5.
