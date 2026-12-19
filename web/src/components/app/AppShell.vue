@@ -46,6 +46,14 @@ watch(() => auth.signedIn, (v, old) => {
 watch(collapsed, (v) => localStorage.setItem('sidebar', v ? 'mini' : 'full'))
 watch(() => route.path, () => (mobileNav.value = false))
 
+/** Nhãn vai trò ở góc dưới thanh bên: mỗi vai trò một màu, luôn kèm chữ. */
+const roleChip = computed(() => ({
+  LEAD: 'bg-amber-300 text-amber-950',
+  BA: 'bg-sky-300 text-sky-950',
+  DEV: 'bg-violet-300 text-violet-950',
+})[auth.profile?.role ?? 'BA'])
+const roleShort = computed(() => ({ LEAD: 'TL', BA: 'BA', DEV: 'DEV' })[auth.profile?.role ?? 'BA'])
+
 const nav = computed(() => NAV.filter((n) => !n.leadOnly || auth.profile?.role === 'LEAD'))
 
 /** Số trên menu: việc đang chờ mình; Hàng chờ Team Lead = chờ duyệt + chờ xác nhận. */
@@ -134,6 +142,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span v-if="badge(n.to) && (!collapsed || mobileNav)" class="rounded-full bg-brand-500 px-1.5 text-[11px] leading-[18px] font-semibold text-white tabular-nums">{{ badge(n.to) }}</span>
         </RouterLink>
       </nav>
+      <!-- Tài khoản đang đăng nhập: luôn thấy mình đang là Team Lead / BA / DEV -->
+      <div class="mx-3 border-t border-white/10"></div>
+      <RouterLink
+        v-if="auth.profile"
+        to="/cai-dat"
+        class="mx-3 mt-1 flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-white/6"
+        :class="collapsed && !mobileNav ? 'justify-center' : ''"
+        :title="`${auth.profile.name || auth.profile.email} · ${ROLE_LABELS[auth.profile.role]}`"
+      >
+        <span class="relative shrink-0">
+          <UserAvatar :name="auth.profile.name || auth.profile.email" size="md" />
+          <span v-if="collapsed && !mobileNav" class="absolute -right-1.5 -bottom-1 rounded px-1 text-[9px] leading-[14px] font-bold ring-2 ring-brand-950" :class="roleChip">{{ roleShort }}</span>
+        </span>
+        <span v-if="!collapsed || mobileNav" class="min-w-0 flex-1 leading-tight">
+          <span class="block truncate text-[13px] font-semibold text-white">{{ auth.profile.name || auth.profile.email }}</span>
+          <span class="mt-1 inline-block rounded px-1.5 text-[11px] leading-[18px] font-semibold" :class="roleChip">{{ ROLE_LABELS[auth.profile.role] }}</span>
+        </span>
+      </RouterLink>
       <button class="mx-3 mb-3 hidden h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] text-brand-300 hover:bg-white/6 lg:flex" @click="collapsed = !collapsed">
         <ChevronsLeft class="size-[18px] transition-transform" :class="collapsed && 'rotate-180'" /><span v-if="!collapsed">Thu gọn</span>
       </button>
