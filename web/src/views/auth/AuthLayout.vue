@@ -1,7 +1,6 @@
 <template>
-  <!-- Nền xanh VNPT toàn màn hình, khung đăng nhập to nằm giữa để người dùng tập trung -->
-  <div class="light-scope relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-brand-700 px-4 py-10">
-    <div class="absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,#1b84d0_0,transparent_45%),radial-gradient(circle_at_85%_90%,#082a46_0,transparent_55%)]"></div>
+  <!-- Nền một màu xanh VNPT (#0072BC) toàn màn hình, khung đăng nhập to nằm giữa để người dùng tập trung -->
+  <div class="light-scope relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-[#0072BC] px-4 py-10">
 
     <div class="relative w-full max-w-[480px]">
       <div class="mb-6 flex items-center justify-center gap-3 text-white">
