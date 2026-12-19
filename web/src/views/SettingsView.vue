@@ -180,6 +180,7 @@ const DRIVE_REASON: Record<string, string> = {
   state: 'Phiên kết nối đã hết hạn hoặc không hợp lệ. Hãy bấm Kết nối lại.',
   denied: 'Bạn đã không cho phép truy cập Google Drive.',
   token: 'Google không cấp quyền dùng lâu dài (hoặc máy chủ chưa có Client Secret). Hãy thử kết nối lại.',
+  folder: 'Đã cho phép nhưng không tạo được thư mục trên Drive (dự án Google chưa bật Google Drive API, hoặc Drive đầy). Hãy thử kết nối lại.',
   scope: 'Bạn chưa tích ô cho phép ứng dụng tạo file trên Google Drive. Hãy kết nối lại và tích ô đó.',
 }
 async function loadDrive() {

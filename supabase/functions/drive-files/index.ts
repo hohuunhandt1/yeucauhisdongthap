@@ -129,7 +129,10 @@ async function ensureFolder(token: string, current: string | null): Promise<stri
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' }),
   })
-  if (!created.ok) throw new AppError('DRIVE', 'Không tạo được thư mục lưu file trên Google Drive.', 502)
+  if (!created.ok) {
+    console.error('create folder', created.status, await created.text().catch(() => ''))
+    throw new AppError('DRIVE', 'Không tạo được thư mục lưu file trên Google Drive.', 502)
+  }
   return (await created.json()).id
 }
 
@@ -167,7 +170,12 @@ async function oauthCallback(db: SupabaseClient, url: URL): Promise<Response> {
   if (!String(data.scope ?? '').includes('drive.file')) return go('drive=error&reason=scope')
   const email = emailFromIdToken(data.id_token)
   const sameAccount = email && email === row.account_email
-  const folder = await ensureFolder(data.access_token, sameAccount ? row.folder_id : null)
+  let folder: string
+  try {
+    folder = await ensureFolder(data.access_token, sameAccount ? row.folder_id : null)
+  } catch {
+    return go('drive=error&reason=folder')
+  }
   await db.from('drive_auth').update({
     account_email: email,
     refresh_token: data.refresh_token,
