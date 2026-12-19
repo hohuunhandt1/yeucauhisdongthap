@@ -211,6 +211,16 @@ const ageText = computed(() => {
   const h = Number(data.value?.age_hours ?? 0)
   return h > 0 && task.value && !['DRAFT', 'DONE'].includes(task.value.status) ? fmtHours(h) : ''
 })
+/** Nút chính = bước "đi tiếp" đầu tiên (không phải bước trả về). */
+const primaryTo = computed(() => actions.value.find((a) => !a.danger)?.to)
+/** Lý do trả về đang áp dụng: Không duyệt → return_reason; Kiểm tra chưa OK / Team Lead trả DEV → bình luận Trả về mới nhất. */
+const returnNote = computed(() => {
+  const t = task.value
+  if (!t) return ''
+  if (t.status === 'NEED_INFO') return t.return_reason
+  if (t.status === 'TEST_FAIL') return [...comments.value].reverse().find((c) => c.kind === 'RETURN')?.body ?? ''
+  return ''
+})
 function doAction(a: ActionBtn) {
   const t = task.value!
   wf.start({ id: t.id, title: t.title, status: t.status, version: t.version, priority: t.priority, assignee: t.assignee, due_date: t.due_date, rpt_code: t.rpt_code, menu_path: t.menu_path }, a)
@@ -273,9 +283,9 @@ function doAction(a: ActionBtn) {
 
         <!-- Nội dung -->
         <div v-if="tab === 'content'" class="space-y-5 px-5 py-5 sm:px-6">
-          <div v-if="task.return_reason && ['NEED_INFO', 'TEST_FAIL'].includes(task.status)" class="flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+          <div v-if="returnNote" class="flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
             <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-            <div><b>Lý do trả về:</b> {{ task.return_reason }}</div>
+            <div><b>{{ task.status === 'TEST_FAIL' ? 'Kiểm tra chưa OK:' : 'Lý do trả về:' }}</b> {{ returnNote }}</div>
           </div>
           <section>
             <h3 class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Tình huống phát sinh</h3>
@@ -395,7 +405,8 @@ function doAction(a: ActionBtn) {
                 <StatusBadge :status="l.to" size="sm" />
               </div>
               <div class="mt-0.5 text-xs text-muted">{{ fmtDateTime(l.at) }}<template v-if="l.from && l.hours"> · ở trạng thái trước {{ fmtHours(Number(l.hours)) }} làm việc</template></div>
-              <p v-if="l.note" class="mt-1 text-[13px] italic">“{{ l.note }}”</p>
+              <p v-if="l.note === 'LEAD_RETURN'" class="mt-1 text-[13px] text-muted">Team Lead không xác nhận, trả về DEV</p>
+              <p v-else-if="l.note" class="mt-1 text-[13px] italic">“{{ l.note }}”</p>
             </li>
           </ol>
           <div v-if="data?.history.length" class="mt-2 border-t border-line pt-4">
@@ -422,10 +433,10 @@ function doAction(a: ActionBtn) {
           </p>
           <div v-if="actions.length" class="flex flex-wrap gap-2">
             <UiButton
-              v-for="(a, i) in actions"
+              v-for="a in actions"
               :key="a.to"
               size="sm"
-              :variant="a.danger ? 'outline' : i === 0 ? 'primary' : 'secondary'"
+              :variant="a.danger ? 'outline' : a.to === primaryTo ? 'primary' : 'secondary'"
               :class="a.danger ? 'text-red-700 dark:text-red-400' : ''"
               :disabled="wf.busy"
               @click="doAction(a)"
@@ -456,7 +467,7 @@ function doAction(a: ActionBtn) {
           <dt class="text-muted">DEV</dt><dd><UserAvatar :id="task.assignee" with-name /></dd>
           <dt class="text-muted">BA test</dt><dd><UserAvatar :id="task.tester" with-name /></dd>
           <dt class="text-muted">Duyệt</dt><dd>{{ task.approval_mode === 'SELF' ? 'BA tự duyệt' : task.approval_mode === 'LEAD' ? 'Team Lead' : '—' }}</dd>
-          <template v-if="task.return_count"><dt class="text-muted">Số lần trả lỗi</dt><dd class="font-medium text-red-700 dark:text-red-400">{{ task.return_count }}</dd></template>
+          <template v-if="task.return_count || task.reopen_count"><dt class="text-muted">Bị trả về</dt><dd class="font-medium text-red-700 dark:text-red-400"><template v-if="task.return_count">{{ task.return_count }} lần khi duyệt</template><template v-if="task.return_count && task.reopen_count"> · </template><template v-if="task.reopen_count">{{ task.reopen_count }} lần khi test</template></dd></template>
           <template v-if="task.labels.length"><dt class="text-muted">Nhãn</dt><dd class="flex flex-wrap gap-1"><span v-for="l in task.labels" :key="l" class="rounded-full border border-line px-2 text-xs">{{ l }}</span></dd></template>
           <dt class="text-muted">Tạo lúc</dt><dd>{{ fmtDateTime(task.created_at) }}</dd>
           <dt class="text-muted">Cập nhật</dt><dd>{{ timeAgo(task.updated_at) }}</dd>
