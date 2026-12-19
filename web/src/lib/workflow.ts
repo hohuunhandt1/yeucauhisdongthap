@@ -53,3 +53,17 @@ export function canEdit(task: TaskLike, me: Actor): boolean {
   if (me.role === 'LEAD') return true
   return task.reporter === me.id && (task.status === 'DRAFT' || task.status === 'NEED_INFO')
 }
+
+/** Trường phải nhập ở từng bước – cùng quy tắc với hàm SQL _transition_fields(). */
+export function stepFields(from: StatusCode, to: StatusCode): ('assignee' | 'priority' | 'due_date' | 'rpt_code' | 'menu_path')[] {
+  if (to === 'TODO') return ['assignee', 'priority', 'due_date']
+  if (from === 'IN_PROGRESS' && to === 'READY_TEST') return ['rpt_code', 'menu_path']
+  return []
+}
+
+/** Nút của 1 bước theo danh mục (dùng ở danh sách không kèm actions từ máy chủ, ví dụ Hàng chờ Team Lead). */
+export function actionOf(from: StatusCode, to: StatusCode) {
+  const t = TRANSITIONS.find((x) => x.from === from && x.to === to)
+  if (!t) return undefined
+  return { to, label: t.label, require_comment: t.requireComment, fields: stepFields(from, to), danger: to === 'NEED_INFO' || to === 'TEST_FAIL' }
+}

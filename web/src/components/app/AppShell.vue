@@ -12,6 +12,11 @@ import UiModal from '@/components/ui/UiModal.vue'
 import UiToaster from '@/components/ui/UiToaster.vue'
 import TaskDetail from './TaskDetail.vue'
 import CommandPalette from './CommandPalette.vue'
+import TransitionDialog from './TransitionDialog.vue'
+import { useQuery } from '@tanstack/vue-query'
+import { myWork } from '@/api/workflow'
+import { useWorkflow } from '@/stores/workflow'
+import { supabase } from '@/lib/supabase'
 import { NAV } from './nav'
 import { ROLE_LABELS } from '@/lib/domain'
 import { isDark, toggleTheme } from '@/lib/theme'
@@ -42,6 +47,31 @@ watch(collapsed, (v) => localStorage.setItem('sidebar', v ? 'mini' : 'full'))
 watch(() => route.path, () => (mobileNav.value = false))
 
 const nav = computed(() => NAV.filter((n) => !n.leadOnly || auth.profile?.role === 'LEAD'))
+
+/** Số trên menu: việc đang chờ mình; Hàng chờ Team Lead = chờ duyệt + chờ xác nhận. */
+const work = useQuery({ queryKey: ['my-work'], queryFn: myWork, staleTime: 30_000, refetchInterval: 120_000 })
+function badge(to: string) {
+  const c = work.data.value?.counts
+  if (!c) return 0
+  if (to === '/') return c.waiting
+  if (to === '/hang-cho') return c.my_approval + c.my_confirm
+  return 0
+}
+
+/** Realtime: task nào đổi (người khác chuyển bước, sửa) thì các danh sách đang mở tự tải lại (gom 0,8 giây). */
+const wf = useWorkflow()
+let rtTimer: ReturnType<typeof setTimeout> | undefined
+const channel = supabase
+  ?.channel('tasks-live')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => {
+    clearTimeout(rtTimer)
+    rtTimer = setTimeout(() => wf.refresh(), 800)
+  })
+  .subscribe()
+onBeforeUnmount(() => {
+  clearTimeout(rtTimer)
+  if (channel) supabase?.removeChannel(channel)
+})
 
 /** Ngăn kéo chi tiết task: mở khi URL có ?task=DTP-xxxx (giữ nguyên trang danh sách/board phía sau). */
 const drawerId = computed(() => (typeof route.query.task === 'string' ? route.query.task : ''))
@@ -101,6 +131,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         >
           <component :is="n.icon" class="size-[18px] shrink-0" />
           <span v-if="!collapsed || mobileNav" class="flex-1 truncate">{{ n.label }}</span>
+          <span v-if="badge(n.to) && (!collapsed || mobileNav)" class="rounded-full bg-brand-500 px-1.5 text-[11px] leading-[18px] font-semibold text-white tabular-nums">{{ badge(n.to) }}</span>
         </RouterLink>
       </nav>
       <button class="mx-3 mb-3 hidden h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] text-brand-300 hover:bg-white/6 lg:flex" @click="collapsed = !collapsed">
@@ -130,7 +161,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <PopoverPortal>
               <PopoverContent align="end" :side-offset="8" class="card z-50 w-[min(380px,calc(100vw-1rem))] shadow-xl">
                 <div class="border-b border-line px-4 py-2.5"><b>Thông báo</b></div>
-                <p class="px-4 py-8 text-center text-[13px] text-muted">Chưa có thông báo.<br />Thông báo khi task được giao, bị trả lại, được nhắc tên… có ở Tuần 4.</p>
+                <p class="px-4 py-8 text-center text-[13px] text-muted">Chưa có thông báo.<br />Thông báo khi task được giao, bị trả lại, được nhắc tên… có ở Tuần 5.</p>
               </PopoverContent>
             </PopoverPortal>
           </PopoverRoot>
@@ -165,6 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </template>
     </UiModal>
     <CommandPalette v-model:open="palette" />
+    <TransitionDialog />
     <UiToaster />
   </div>
 </template>

@@ -5,6 +5,7 @@
 import { supabase } from '@/lib/supabase'
 import type { Priority, StatusCode, TaskType } from '@/lib/domain'
 import { mimeOf } from '@/lib/files'
+import type { ActionBtn, Waiting } from './workflow'
 
 export interface TaskRow {
   id: string
@@ -30,6 +31,8 @@ export interface TaskRow {
   is_test: boolean
   approved_at: string | null
   dev_done_at: string | null
+  /** Cảnh báo ngưỡng (máy chủ tính): 'Quá hạn nhận' / 'Quá hạn test'. */
+  alert?: string | null
 }
 
 export interface TaskFull extends Omit<TaskRow, 'is_test'> {
@@ -78,7 +81,7 @@ export interface CommentRow {
   author: string | null
   created_at: string
   body: string
-  kind: 'COMMENT' | 'RETURN' | 'SYSTEM' | 'LEGACY'
+  kind: 'COMMENT' | 'RETURN' | 'NOTE' | 'SYSTEM' | 'LEGACY'
   mentions: string[]
   can_remove: boolean
 }
@@ -108,6 +111,12 @@ export interface TaskDetail {
   status_log: LogRow[]
   parent: { id: string; title: string; status: StatusCode } | null
   children: { id: string; title: string; status: StatusCode }[]
+  /** Tuần 4: nút người đang đăng nhập được bấm, ai đang phải xử lý, giờ làm việc ở trạng thái hiện tại. */
+  actions: ActionBtn[]
+  waiting: Waiting | null
+  age_hours: number
+  alert: string | null
+  hours_per_day: number
 }
 export interface SearchResult {
   total: number

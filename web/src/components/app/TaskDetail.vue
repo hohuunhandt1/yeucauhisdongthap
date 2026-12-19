@@ -14,7 +14,7 @@ import AttachmentThumb from './AttachmentThumb.vue'
 import { PRIORITY_LABEL, STATUS_BY_CODE, TYPE_LABEL, UNIT_BY_CODE } from '@/lib/domain'
 import { fmtDate, fmtDateTime, fmtHours, timeAgo } from '@/lib/format'
 import { fmtSize } from '@/lib/files'
-import { daysLeft, threshold } from '@/lib/task-flags'
+import { daysLeft } from '@/lib/task-flags'
 import { applyMention, canSeeTask, extractMentions, mentionQuery, renderComment } from '@/lib/mentions'
 import { normalize } from '@/lib/domain'
 import { useUploads } from '@/lib/useUploads'
@@ -22,6 +22,8 @@ import {
   addComment, deleteComment, deleteDraft, driveStatus, fetchAttachment, getTask, removeAttachment, type AttachmentRow, type HistoryRow,
 } from '@/api/tasks'
 import { useUi } from '@/stores/ui'
+import { useWorkflow } from '@/stores/workflow'
+import type { ActionBtn } from '@/api/workflow'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
 
@@ -49,7 +51,7 @@ const reload = () => {
 }
 
 const days = computed(() => (task.value ? daysLeft(task.value) : null))
-const alert = computed(() => (task.value ? threshold(task.value) : null))
+const alert = computed(() => data.value?.alert ?? null)
 const name = (uid: string | null) => people.displayName(uid) || (uid ? 'Người dùng' : '—')
 
 /** Dòng thời gian theo bước: giờ làm việc từng chặng (cộng dồn khi chuyển trạng thái – Tuần 4). */
@@ -196,10 +198,23 @@ const delDraftM = useMutation({
 function delDraft() {
   if (confirm(`Xóa nháp ${id.value}? Nháp đã xóa không khôi phục được trên web.`)) delDraftM.mutate()
 }
-const waitingFor = {
-  DRAFT: 'người tạo gửi duyệt', PENDING_APPROVAL: 'Team Lead duyệt', NEED_INFO: 'người tạo bổ sung', TODO: 'DEV nhận việc',
-  IN_PROGRESS: 'DEV hoàn thành', READY_TEST: 'BA test', TEST_FAIL: 'DEV nhận fix', TEST_OK: 'Team Lead xác nhận', DONE: '',
-} as const
+/* ---------- Chuyển bước (Tuần 4) ---------- */
+const wf = useWorkflow()
+const actions = computed(() => data.value?.actions ?? [])
+const waiting = computed(() => {
+  const w = data.value?.waiting
+  if (!w || !task.value || task.value.status === 'DONE') return null
+  const who = w.who === 'LEAD' ? 'Team Lead' : w.who === auth.profile?.id ? 'Bạn' : name(w.who)
+  return { who, what: w.what, me: w.who === auth.profile?.id || (w.who === 'LEAD' && auth.profile?.role === 'LEAD') }
+})
+const ageText = computed(() => {
+  const h = Number(data.value?.age_hours ?? 0)
+  return h > 0 && task.value && !['DRAFT', 'DONE'].includes(task.value.status) ? fmtHours(h) : ''
+})
+function doAction(a: ActionBtn) {
+  const t = task.value!
+  wf.start({ id: t.id, title: t.title, status: t.status, version: t.version, priority: t.priority, assignee: t.assignee, due_date: t.due_date, rpt_code: t.rpt_code, menu_path: t.menu_path }, a)
+}
 </script>
 
 <template>
@@ -296,6 +311,7 @@ const waitingFor = {
                 <div class="flex items-baseline gap-2 text-[13px]">
                   <b>{{ name(c.author) }}</b><span class="text-xs text-muted" :title="fmtDateTime(c.created_at)">{{ timeAgo(c.created_at) }}</span>
                   <span v-if="c.kind === 'RETURN'" class="rounded bg-red-100 px-1.5 text-[11px] font-medium text-red-800 dark:bg-red-950 dark:text-red-300">Trả về</span>
+                  <span v-else-if="c.kind === 'NOTE'" class="rounded bg-surface-2 px-1.5 text-[11px] font-medium text-muted">Ghi chú chuyển bước</span>
                   <button v-if="c.can_remove" class="ml-auto text-xs text-muted opacity-60 group-hover:opacity-100 hover:text-red-600 focus:opacity-100" @click="delComment(c.id)">Xóa</button>
                 </div>
                 <p class="mt-1 leading-relaxed break-words whitespace-pre-line" v-html="commentHtml(c.body, c.mentions)"></p>
@@ -399,9 +415,25 @@ const waitingFor = {
 
       <!-- Cột phải -->
       <aside class="order-1 space-y-5 border-b border-line bg-canvas/50 px-5 py-4 lg:order-2 lg:overflow-y-auto lg:border-b-0 lg:border-l lg:scroll-thin">
-        <div v-if="task.status !== 'DONE'" class="rounded-lg border border-dashed border-line px-3 py-2.5 text-[13px] text-muted">
-          Đang chờ {{ waitingFor[task.status] }}.
-          <span class="mt-1 block text-xs">Các nút chuyển bước (gửi duyệt, duyệt, nhận việc, test…) có ở Tuần 4.</span>
+        <div v-if="waiting || actions.length" class="space-y-3 rounded-lg border px-3 py-3" :class="waiting?.me ? 'border-brand-300 bg-brand-50/60 dark:border-brand-800 dark:bg-brand-950/40' : 'border-line bg-surface'">
+          <p v-if="waiting" class="text-[13px] leading-snug">
+            <span class="text-muted">Đang chờ</span> <b>{{ waiting.who }}</b> {{ waiting.what }}
+            <span v-if="ageText" class="block text-xs text-muted">Ở bước này {{ ageText }} làm việc</span>
+          </p>
+          <div v-if="actions.length" class="flex flex-wrap gap-2">
+            <UiButton
+              v-for="(a, i) in actions"
+              :key="a.to"
+              size="sm"
+              :variant="a.danger ? 'outline' : i === 0 ? 'primary' : 'secondary'"
+              :class="a.danger ? 'text-red-700 dark:text-red-400' : ''"
+              :disabled="wf.busy"
+              @click="doAction(a)"
+            >{{ a.label }}</UiButton>
+          </div>
+        </div>
+        <div v-else-if="task.status === 'DONE'" class="rounded-lg border border-line px-3 py-2.5 text-[13px]">
+          <b>Hoàn thành</b><span v-if="task.confirmed_at" class="text-muted"> · {{ fmtDateTime(task.confirmed_at) }}<template v-if="task.confirmed_by"> · {{ name(task.confirmed_by) }} xác nhận</template></span>
         </div>
 
         <dl class="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-[13px]">

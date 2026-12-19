@@ -18,7 +18,7 @@ import {
   LEAD_ONLY_QUICK, QUICK, SORTS, filtersFromQuery, filtersToQuery, hasFilter, savedQueryOf, searchPayload,
   type ListFilters, type ListKey,
 } from '@/lib/task-query'
-import { isDueSoon, isOverdue, threshold } from '@/lib/task-flags'
+import { isDueSoon, isOverdue } from '@/lib/task-flags'
 import { createFilter, listFilters, removeFilter, searchTasks, updateFilter, type SavedFilter, type TaskRow } from '@/api/tasks'
 import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
@@ -288,7 +288,7 @@ const opt = computed(() => ({
             <td class="px-3 py-2.5 font-mono text-xs font-semibold whitespace-nowrap text-brand-700 dark:text-brand-300">{{ t.id }}</td>
             <td class="max-w-[440px] min-w-[260px] px-3 py-2.5">
               <div class="flex items-center gap-1.5">
-                <Flame v-if="threshold(t)" class="size-3.5 shrink-0 text-orange-600" :title="threshold(t) ?? ''" />
+                <Flame v-if="t.alert" class="size-3.5 shrink-0 text-orange-600" :title="t.alert" />
                 <span class="truncate font-medium">{{ t.title }}</span>
                 <span v-if="t.is_test" class="shrink-0 rounded bg-surface-2 px-1.5 text-[10px] font-medium text-muted" title="Dữ liệu test, sẽ xóa trước khi chạy chính thức">Dữ liệu test</span>
               </div>
