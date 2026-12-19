@@ -7,7 +7,7 @@ import { ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import type { Priority, StatusCode } from '@/lib/domain'
 import { ApiError } from '@/api/tasks'
-import { cleanInput, transition, type ActionBtn, type TransitionInput } from '@/api/workflow'
+import { allowsFiles, cleanInput, transition, type ActionBtn, type TransitionInput } from '@/api/workflow'
 import { useUi } from './ui'
 
 /** Phần task hộp thoại cần biết (từ chi tiết, thẻ Board hoặc dòng Hàng chờ). */
@@ -23,7 +23,8 @@ export interface TaskRef {
   menu_path?: string
 }
 
-export const needsDialog = (a: ActionBtn) => a.require_comment || a.fields.length > 0
+/** Mở hộp thoại khi bước cần nhập thêm, hoặc cho đính kèm ảnh / file kết quả test. */
+export const needsDialog = (a: ActionBtn) => a.require_comment || a.fields.length > 0 || allowsFiles(a)
 
 /** Các danh sách phải tải lại sau khi task đổi trạng thái. */
 export const TASK_QUERY_KEYS = [['task'], ['tasks'], ['board'], ['my-work'], ['queue']]
@@ -65,10 +66,12 @@ export const useWorkflow = defineStore('workflow', () => {
     return run(task, action)
   }
 
-  async function submit(input: TransitionInput) {
-    if (!pending.value) return
+  /** Gửi hộp thoại; trả true nếu đã chuyển bước (hộp thoại tự đóng). */
+  async function submit(input: TransitionInput): Promise<boolean> {
+    if (!pending.value) return false
     const ok = await run(pending.value.task, pending.value.action, input)
     if (ok) pending.value = null
+    return ok
   }
 
   return { pending, busy, start, submit, run, refresh }

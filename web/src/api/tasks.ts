@@ -74,6 +74,8 @@ export interface AttachmentRow {
   at: string
   external_url: string | null
   has_file: boolean
+  /** File gắn với ghi chú / lý do của một bước chuyển (ảnh kết quả test). */
+  comment_id?: number | null
   can_remove: boolean
 }
 export interface CommentRow {

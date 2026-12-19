@@ -35,6 +35,11 @@ describe('Nút theo danh mục 12 bước', () => {
     expect(needsDialog(actionOf('READY_TEST', 'TEST_FAIL')!)).toBe(true)
     expect(needsDialog(actionOf('IN_PROGRESS', 'READY_TEST')!)).toBe(true)
   })
+  it('Kiểm tra OK / chưa OK / Team Lead trả DEV: mở hộp thoại để đính kèm ảnh, file (không bắt buộc)', () => {
+    expect(needsDialog(actionOf('READY_TEST', 'TEST_OK')!)).toBe(true)
+    expect(needsDialog(actionOf('TEST_OK', 'TEST_FAIL')!)).toBe(true)
+    expect(actionOf('READY_TEST', 'TEST_OK')!.require_comment).toBe(false)
+  })
 })
 
 describe('Dữ liệu gửi khi chuyển bước', () => {

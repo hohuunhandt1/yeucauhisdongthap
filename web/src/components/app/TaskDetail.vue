@@ -218,9 +218,14 @@ const returnNote = computed(() => {
   const t = task.value
   if (!t) return ''
   if (t.status === 'NEED_INFO') return t.return_reason
-  if (t.status === 'TEST_FAIL') return [...comments.value].reverse().find((c) => c.kind === 'RETURN')?.body ?? ''
+  if (t.status === 'TEST_FAIL') return returnComment.value?.body ?? ''
   return ''
 })
+const returnComment = computed(() =>
+  task.value?.status === 'TEST_FAIL' ? [...comments.value].reverse().find((c) => c.kind === 'RETURN') : undefined,
+)
+/** File gắn với một ghi chú / lý do chuyển bước (ảnh kết quả test). */
+const filesOf = (commentId?: number) => (commentId ? files.value.filter((a) => a.comment_id === commentId) : [])
 function doAction(a: ActionBtn) {
   const t = task.value!
   wf.start({ id: t.id, title: t.title, status: t.status, version: t.version, priority: t.priority, assignee: t.assignee, due_date: t.due_date, rpt_code: t.rpt_code, menu_path: t.menu_path }, a)
@@ -285,7 +290,12 @@ function doAction(a: ActionBtn) {
         <div v-if="tab === 'content'" class="space-y-5 px-5 py-5 sm:px-6">
           <div v-if="returnNote" class="flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
             <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-            <div><b>{{ task.status === 'TEST_FAIL' ? 'Kiểm tra chưa OK:' : 'Lý do trả về:' }}</b> {{ returnNote }}</div>
+            <div class="min-w-0">
+              <b>{{ task.status === 'TEST_FAIL' ? 'Kiểm tra chưa OK:' : 'Lý do trả về:' }}</b> {{ returnNote }}
+              <div v-if="filesOf(returnComment?.id).length" class="mt-2 flex flex-wrap gap-2">
+                <button v-for="a in filesOf(returnComment?.id)" :key="a.id" class="size-16 overflow-hidden rounded-md border border-red-200 dark:border-red-900" :title="`Mở ${a.name}`" @click="openFile(a)"><AttachmentThumb :id="a.id" :mime="a.mime" :has-file="a.has_file" /></button>
+              </div>
+            </div>
           </div>
           <section>
             <h3 class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Tình huống phát sinh</h3>
@@ -325,6 +335,9 @@ function doAction(a: ActionBtn) {
                   <button v-if="c.can_remove" class="ml-auto text-xs text-muted opacity-60 group-hover:opacity-100 hover:text-red-600 focus:opacity-100" @click="delComment(c.id)">Xóa</button>
                 </div>
                 <p class="mt-1 leading-relaxed break-words whitespace-pre-line" v-html="commentHtml(c.body, c.mentions)"></p>
+                <div v-if="filesOf(c.id).length" class="mt-2 flex flex-wrap gap-2">
+                  <button v-for="a in filesOf(c.id)" :key="a.id" class="size-16 overflow-hidden rounded-md border border-line" :title="`Mở ${a.name}`" @click="openFile(a)"><AttachmentThumb :id="a.id" :mime="a.mime" :has-file="a.has_file" /></button>
+                </div>
               </div>
             </li>
             <li v-if="!comments.length" class="py-6 text-center text-muted">Chưa có bình luận.</li>

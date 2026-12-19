@@ -12,6 +12,8 @@ export interface UploadItem {
   error?: string
   preview: string | null
   file: File
+  /** Mã file sau khi tải lên xong. */
+  id?: number
 }
 
 let seq = 0
@@ -57,7 +59,7 @@ export function useUploads(maxMb = 10) {
       it.pct = 0
       it.error = undefined
       try {
-        await uploadAttachment(taskId, it.file, (p) => (it.pct = p))
+        it.id = (await uploadAttachment(taskId, it.file, (p) => (it.pct = p))).id
         it.state = 'done'
         onEach?.()
       } catch (e) {
