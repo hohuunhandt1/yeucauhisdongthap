@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Building2, CalendarDays, Check, FileText, Gauge, HardDrive, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
+import { Bell, Building2, CalendarDays, Check, FileText, Gauge, HardDrive, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
@@ -17,6 +17,8 @@ import AdminHolidays from '@/components/admin/AdminHolidays.vue'
 import AdminTemplates from '@/components/admin/AdminTemplates.vue'
 import AdminConfig from '@/components/admin/AdminConfig.vue'
 import AdminUsage from '@/components/admin/AdminUsage.vue'
+import TelegramCard from '@/components/app/TelegramCard.vue'
+import { digestTest } from '@/api/notifications'
 import { driveConnectUrl, driveDisconnect, driveStatus, type DriveStatus } from '@/api/tasks'
 
 const store = useUi() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
@@ -76,6 +78,18 @@ async function saveNotif() {
   saving.value = false
   welcome.value = false
   store.toast(err || 'Đã lưu cài đặt thông báo', err ? 'error' : 'ok')
+}
+const digestBusy = ref(false)
+async function sendDigestTest() {
+  digestBusy.value = true
+  try {
+    const r = await digestTest()
+    store.toast(`Đã gửi email tổng hợp tới ${r.email} (${r.waiting} việc chờ, ${r.alerts} vượt ngưỡng, ${r.overdue} quá hạn)`, 'ok')
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+  } finally {
+    digestBusy.value = false
+  }
 }
 
 /* ---------- Giao diện ---------- */
@@ -281,10 +295,7 @@ watch(tab, (t) => {
                 <input v-model="notif.email" type="checkbox" class="mt-1 accent-brand-600" />
                 <span><b class="flex items-center gap-1.5"><Mail class="size-4" />Email</b><span class="text-[13px] text-muted">{{ me.email }}</span></span>
               </label>
-              <div class="flex items-start gap-3 rounded-lg border border-dashed border-line p-4 opacity-70">
-                <Send class="mt-0.5 size-4" />
-                <span><b>Telegram</b><span class="block text-[13px] text-muted">Sắp có: kết nối bot Telegram</span></span>
-              </div>
+              <TelegramCard />
             </div>
           </div>
           <div class="grid max-w-xl gap-4 sm:grid-cols-2">
@@ -302,7 +313,10 @@ watch(tab, (t) => {
               </label>
             </div>
           </div>
-          <UiButton variant="primary" :disabled="saving" @click="saveNotif">Lưu</UiButton>
+          <div class="flex flex-wrap items-center gap-3">
+            <UiButton variant="primary" :disabled="saving" @click="saveNotif">Lưu</UiButton>
+            <UiButton variant="outline" :disabled="digestBusy" title="Gửi ngay email tổng hợp việc của bạn tới email đăng nhập" @click="sendDigestTest"><Mail />{{ digestBusy ? 'Đang gửi…' : 'Gửi thử email tổng hợp cho tôi' }}</UiButton>
+          </div>
         </section>
 
         <!-- Giao diện -->

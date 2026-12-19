@@ -9,3 +9,11 @@ verify_jwt = false
 [functions.drive-files]
 # Google gọi lại (GET, không có JWT) khi Team Lead kết nối Drive; các thao tác POST tự kiểm tra JWT bằng auth.getUser().
 verify_jwt = false
+
+[functions.notify-dispatch]
+# pg_cron gọi kèm khóa nội bộ (x-jobs-key) hoặc người dùng gọi kèm JWT; hàm tự kiểm tra.
+verify_jwt = false
+
+[functions.telegram]
+# Telegram gọi webhook không có JWT (kiểm tra bằng X-Telegram-Bot-Api-Secret-Token); thao tác của web tự kiểm tra JWT.
+verify_jwt = false

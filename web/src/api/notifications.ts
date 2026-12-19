@@ -51,3 +51,41 @@ export const EVENT_TONE: Record<string, string> = {
   COMMENT: 'IN_PROGRESS',
   FEEDBACK: 'PENDING_APPROVAL',
 }
+
+/* ---------- Email tổng hợp, Telegram (migration 0019, Edge Function notify-dispatch / telegram) ---------- */
+async function invoke<T>(fn: string, body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await sb().functions.invoke(fn, { body })
+  if (error) {
+    const ctx = (error as { context?: Response }).context
+    const j = ctx && typeof ctx.json === 'function' ? await ctx.json().catch(() => null) : null
+    if (j?.message) throw new ApiError(j.code ?? 'SERVER', j.message)
+    throw toApiError(error)
+  }
+  return data as T
+}
+
+export interface DigestTestResult { email: string; waiting: number; alerts: number; overdue: number }
+/** Xếp email tổng hợp của mình vào hàng đợi rồi đẩy hàng đợi đi ngay (không chờ lượt mỗi phút). */
+export async function digestTest(): Promise<DigestTestResult> {
+  const { data, error } = await sb().rpc('digest_test')
+  if (error) throw toApiError(error)
+  await invoke('notify-dispatch', { job: 'dispatch' }).catch(() => null) // lỗi gửi xem ở Hạn mức & lỗi; pg_cron sẽ thử lại
+  return data as DigestTestResult
+}
+
+/** Tên bot đã thiết lập ('' = chưa có). */
+export async function telegramBotName(): Promise<string> {
+  const { data } = await sb().from('config').select('value').eq('key', 'TELEGRAM_BOT_NAME').maybeSingle()
+  return (data?.value as string | undefined) ?? ''
+}
+export async function telegramLink(): Promise<{ code: string; bot: string; url: string }> {
+  const { data, error } = await sb().rpc('telegram_link_code')
+  if (error) throw toApiError(error)
+  return data as { code: string; bot: string; url: string }
+}
+export async function telegramUnlink() {
+  const { error } = await sb().rpc('telegram_unlink')
+  if (error) throw toApiError(error)
+}
+export const telegramTest = () => invoke<{ ok: true }>('telegram', { action: 'test' })
+export const telegramSetup = () => invoke<{ ok: true; bot: string }>('telegram', { action: 'setup' })
