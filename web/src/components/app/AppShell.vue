@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator,
-  DropdownMenuTrigger, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger,
+  DropdownMenuTrigger,
 } from 'reka-ui'
-import { Bell, ChevronsLeft, LogOut, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
+import { ChevronsLeft, LogOut, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
@@ -13,6 +13,7 @@ import UiToaster from '@/components/ui/UiToaster.vue'
 import TaskDetail from './TaskDetail.vue'
 import CommandPalette from './CommandPalette.vue'
 import TransitionDialog from './TransitionDialog.vue'
+import NotificationBell from './NotificationBell.vue'
 import { useQuery } from '@tanstack/vue-query'
 import { myWork } from '@/api/workflow'
 import { useWorkflow } from '@/stores/workflow'
@@ -180,17 +181,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="ml-auto flex items-center gap-1 sm:gap-2">
           <UiButton variant="ghost" size="icon" :title="isDark ? 'Giao diện sáng' : 'Giao diện tối'" @click="toggleTheme"><Sun v-if="isDark" /><Moon v-else /></UiButton>
 
-          <PopoverRoot>
-            <PopoverTrigger class="relative inline-flex size-9 items-center justify-center rounded-lg hover:bg-surface-2" aria-label="Thông báo">
-              <Bell class="size-[18px]" />
-            </PopoverTrigger>
-            <PopoverPortal>
-              <PopoverContent align="end" :side-offset="8" class="card z-50 w-[min(380px,calc(100vw-1rem))] shadow-xl">
-                <div class="border-b border-line px-4 py-2.5"><b>Thông báo</b></div>
-                <p class="px-4 py-8 text-center text-[13px] text-muted">Chưa có thông báo.<br />Thông báo khi task được giao, bị trả lại, được nhắc tên… có ở Tuần 5.</p>
-              </PopoverContent>
-            </PopoverPortal>
-          </PopoverRoot>
+          <NotificationBell />
 
           <DropdownMenuRoot>
             <DropdownMenuTrigger class="rounded-full" aria-label="Tài khoản"><UserAvatar :name="auth.profile?.name || auth.profile?.email" size="md" /></DropdownMenuTrigger>
