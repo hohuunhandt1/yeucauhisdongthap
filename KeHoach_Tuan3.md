@@ -55,11 +55,31 @@ Vì vậy trong tuần này task mới tạo **đứng ở trạng thái Nháp**
 
 **Tìm kiếm:** chữ gõ vào được bỏ dấu, tách từ, mỗi từ khớp **đầu từ** trong cột `search` đã có index (gõ "phie" ra "Phiếu"); gõ đúng dạng mã `DTP-123` thì tìm thẳng theo mã. Tiêu đề có thêm index trigram cho trường hợp gõ giữa từ.
 
-### 2.3 File đính kèm (Supabase Storage)
+### 2.3 File đính kèm: lưu ở đâu, giới hạn bao nhiêu
+
+**Hai nơi có thể lưu** (bạn chọn ở quyết định 4, mục 5):
+
+| | **A. Supabase Storage** (kế hoạch tổng) | **B. Google Drive của `hohuunhandt1@gmail.com`** (5 TB) |
+|---|---|---|
+| Dung lượng tổng | **1 GB** (gói Free); lên gói Pro 25 USD/tháng được 100 GB | **5 TB** đã có sẵn, không tốn thêm |
+| Giới hạn 1 file | Gói Free tối đa **50 MB/file** | Thực tế không giới hạn (Drive nhận file tới 5 TB, 750 GB/ngày) |
+| Lượng tải xuống | Khoảng **5 GB/tháng** ở gói Free | Không giới hạn đáng kể |
+| Ước tính đủ dùng | Ảnh đã nén ~300 KB, khoảng 2–3 file/task: **khoảng 1 năm** rồi đầy (ước tính, phụ thuộc thói quen đính kèm) | Rất nhiều năm |
+| Phân quyền xem file | Tự động theo đúng quyền xem task (RLS), link có hạn 10 phút | File để **riêng tư** trên Drive, không chia sẻ link; web xem file qua một Edge Function kiểm tra quyền xem task rồi mới chuyển file về |
+| Tốc độ | Nhanh nhất (cùng máy chủ Singapore) | Tải lên thẳng từ trình duyệt lên Google; xem file chậm hơn một chút vì đi qua Edge Function |
+| Công làm thêm | Không | **Khoảng 1,5 ngày**: nút "Kết nối Google Drive" ở Cài đặt cho Team Lead (đăng nhập `hohuunhandt1` một lần, chỉ cấp quyền `drive.file` = app chỉ thấy file do chính app tạo, không đọc được file khác trong Drive), Edge Function `drive-files` (tạo phiên tải lên, xem / tải file, xóa) |
+| Phụ thuộc | Supabase | Tài khoản `hohuunhandt1` phải còn hoạt động; đổi mật khẩu / gỡ quyền app thì phải bấm "Kết nối" lại (file vẫn còn nguyên trên Drive) |
+| Giống bản cũ | Khác | **Giống**: bản Apps Script cũng lưu file trên Drive của Team Lead, không chia sẻ công khai |
+
+Với phương án B, bạn **tự dán Client Secret của Google** vào Supabase → Edge Functions → Secrets (tôi không xem), dùng lại OAuth Client đã tạo ở Tuần 2. Mã cấp quyền lâu dài (refresh token) của Drive do Edge Function tự lưu trong bảng riêng chỉ máy chủ đọc được, không ai phải chép tay.
+
+**Giới hạn dung lượng mỗi file do app đặt** (`MAX_UPLOAD_MB` trong Cấu hình, Team Lead đổi được ở trang Admin): đề xuất **10 MB/file** cho cả hai phương án (bản cũ là 5 MB, chặn ở mức ~50 MB vì Drive cũng phải đi qua trình duyệt của người dùng ở mạng bệnh viện). Ảnh luôn được nén trước nên hầu như không chạm giới hạn này; giới hạn chủ yếu cho PDF, Word, Excel.
+
+Các quy tắc dưới đây áp dụng cho cả hai phương án (với B, "bucket" và "Storage" hiểu là thư mục `QuanLyTask_DTP - File dinh kem` trên Drive):
 
 - Bucket **riêng tư** `attachments`, đường dẫn `DTP-0123/<uuid>-<tên file>`.
 - Chính sách Storage: **tải lên** khi xem được task và task chưa Hoàn thành (`task_perms.attach`); **xem** khi xem được task. Không ai có link công khai: web xin **link có hạn 10 phút** mỗi lần mở.
-- Giới hạn như bản cũ: **5 MB/file** (đọc `MAX_UPLOAD_MB` trong cấu hình), loại cho phép: ảnh (PNG, JPG, GIF, WEBP), PDF, Word, Excel, TXT. Kiểm tra ở cả web và Storage (bucket đặt sẵn giới hạn dung lượng và loại file).
+- Giới hạn **10 MB/file** (đọc `MAX_UPLOAD_MB` trong cấu hình, hiện là 5 như bản cũ, sẽ đổi thành 10 nếu bạn đồng ý), loại cho phép: ảnh (PNG, JPG, GIF, WEBP), PDF, Word, Excel, TXT. Kiểm tra ở cả web và Storage (bucket đặt sẵn giới hạn dung lượng và loại file).
 - **Nén ảnh trên trình duyệt** trước khi tải: cạnh dài tối đa 1.600 px, chuyển WebP chất lượng 0,8 (ảnh GIF và ảnh đã nhỏ hơn 300 KB giữ nguyên). Ảnh chụp màn hình 3–4 MB thường còn 150–400 KB, để 1 GB miễn phí dùng được lâu.
 - Xóa file = **xóa mềm** bản ghi (ẩn khỏi task, ghi lịch sử), file vẫn nằm trong Storage để khôi phục khi cần; việc dọn file đã xóa quá 30 ngày đưa vào lịch dọn tự động ở Tuần 5.
 - Giữ dòng nhắc cũ trên khung tải file: **"Che thông tin bệnh nhân trước khi đính kèm."**
@@ -101,10 +121,11 @@ Làm trên nhánh `tuan3-task`, có link xem trước của Cloudflare. **Lưu �
 | Khi nào | Việc | Ghi chú |
 |---|---|---|
 | Đầu tuần | Đăng nhập Supabase Dashboard trong trình duyệt của app (nếu phiên đã hết hạn) | Để tôi áp migration, tạo bucket, chạy dữ liệu test |
+| Ngày 2 (chỉ khi chọn Drive) | **Tự dán Client Secret Google** vào Supabase → Edge Functions → Secrets; rồi bấm "Kết nối Google Drive" ở Cài đặt, đăng nhập `hohuunhandt1@gmail.com` và tự bấm cho phép | Tôi không xem Client Secret, không bấm cấp quyền thay bạn |
 | Ngày 4 | Thử bằng tài khoản BA `hohuunhandt1@gmail.com`: tạo, sửa, đính kèm ảnh bằng Ctrl+V, nhắc tên `@` | Nên thử cả trên điện thoại |
 | Ngày 5 | Thử tổng, góp ý, duyệt gộp `main` | |
 
-Không cần bạn tạo khóa hay mật khẩu nào trong tuần này.
+Nếu chọn Supabase Storage thì không cần bạn tạo khóa hay mật khẩu nào trong tuần này.
 
 ---
 
@@ -115,7 +136,7 @@ Không cần bạn tạo khóa hay mật khẩu nào trong tuần này.
 | 1 | Phạm vi tuần | **Đúng như mục 1**: task thật ở Danh sách / Form / Chi tiết; chuyển trạng thái, Board, Hàng chờ, Việc của tôi để Tuần 4 (task mới đứng ở Nháp trong tuần này) |
 | 2 | Dữ liệu test 5.000 task | **Chạy thẳng trên CSDL thật ngay tuần này** (app chưa go-live), gắn nhãn `LOADTEST`, xóa sạch trước go-live; sinh bằng **SQL trong SQL Editor** thay cho script Node (mục 2.4) |
 | 3 | Bộ lọc đã lưu | Mỗi người lưu bộ lọc riêng; **chỉ Team Lead** được chia sẻ bộ lọc cho cả nhóm |
-| 4 | File đính kèm | **5 MB/file**, loại file như bản cũ; ảnh **tự nén** sang WebP 1.600 px; xóa là **xóa mềm** (khôi phục được 30 ngày) |
+| 4 | File đính kèm lưu ở đâu, giới hạn bao nhiêu (so sánh ở mục 2.3) | **Lưu trên Google Drive của `hohuunhandt1` (phương án B)**: 5 TB đủ dùng nhiều năm, không tốn phí, giống cách bản cũ đang làm; đổi lại thêm khoảng 1,5 ngày công. Giới hạn **10 MB/file** (Team Lead đổi được); ảnh **tự nén** sang WebP 1.600 px; loại file như bản cũ; xóa là **xóa mềm** (khôi phục được 30 ngày). Nếu muốn đơn giản và nhanh nhất thì chọn A (Supabase Storage, 1 GB), khi gần đầy sẽ nâng gói hoặc chuyển file cũ sang Drive |
 | 5 | Nhắc tên `@` | Chỉ gợi ý **người xem được task** (tránh nhắc DEV vào task Nháp mà DEV không thấy). Báo cho người được nhắc làm ở Tuần 5 cùng chuông thông báo; tuần này chỉ lưu lại ai được nhắc |
 | 6 | Sửa bình luận | **Không cho sửa**, chỉ xóa rồi viết lại (giống bản cũ, giữ lịch sử trao đổi rõ ràng) |
 
@@ -129,7 +150,8 @@ Không cần bạn tạo khóa hay mật khẩu nào trong tuần này.
 | 2 | Bình luận, đính kèm (hàm SQL + bucket + chính sách Storage); `loadtest_seed.sql` chạy 5.000 task; đo tốc độ, thêm index nếu cần |
 | 3 | Web: lớp gọi dữ liệu + vue-query; Danh sách thật (lọc, tìm, phân trang, bộ lọc đã lưu); Ctrl+K |
 | 4 | Web: Form tạo / sửa; Chi tiết (bình luận @, file, dán Ctrl+V, nén ảnh, lịch sử); thử bằng tài khoản BA (cần bạn) |
-| 5 | Thử 3 vai trò, điện thoại, chế độ tối, 2 người sửa cùng lúc; đo tốc độ trên trang thật; sửa lỗi; **bạn thử và duyệt**; gộp `main` |
+| 5 (+1,5 ngày nếu chọn Drive) | Edge Function `drive-files`, nút "Kết nối Google Drive", xem file qua Edge Function |
+| 6 | Thử 3 vai trò, điện thoại, chế độ tối, 2 người sửa cùng lúc; đo tốc độ trên trang thật; sửa lỗi; **bạn thử và duyệt**; gộp `main` |
 
 ---
 
@@ -140,7 +162,7 @@ Không cần bạn tạo khóa hay mật khẩu nào trong tuần này.
 | SQL (`supabase/tests/tuan3_test.sql`, tự hoàn tác như Tuần 1–2) | Quyền sửa / xóa theo vai trò và trạng thái (đủ ca như `canEdit` / `canDelete` cũ); kiểm tra dữ liệu nhập (tiêu đề trống, đơn vị lạ, người thực hiện không phải DEV, DEV chọn người thực hiện); xung đột `version`; mỗi trường đổi ghi đúng 1 dòng lịch sử, không đổi gì thì không tăng `version`; `task_search` không trả task người đó không được xem; tìm không dấu và tìm theo mã; bình luận nhắc người không xem được task bị loại; xóa bình luận / file đúng người; người bị khóa không gọi được hàm nào |
 | Vitest | Dựng tham số lọc từ thanh địa chỉ và ngược lại; tính kích thước ảnh khi nén; tách `@tên` trong bình luận; kiểm tra loại / dung lượng file; đổi mã lỗi sang câu tiếng Việt |
 | Đo tốc độ (5.000 task) | `EXPLAIN ANALYZE` cho trang 1 danh sách, lọc theo trạng thái + đơn vị, tìm 2 từ, mở chi tiết; đo thời gian thật trên trình duyệt ở trang chính. Mục tiêu dưới 0,5 giây |
-| Thử tay trên trình duyệt | Tạo / sửa / xóa nháp bằng 3 vai trò; 2 người sửa cùng task; dán ảnh Ctrl+V; file quá 5 MB bị từ chối; link file hết hạn sau 10 phút; điện thoại 375 px; chế độ tối |
+| Thử tay trên trình duyệt | Tạo / sửa / xóa nháp bằng 3 vai trò; 2 người sửa cùng task; dán ảnh Ctrl+V; file quá 10 MB bị từ chối; link file hết hạn sau 10 phút; điện thoại 375 px; chế độ tối |
 
 ---
 
