@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 5: đủ chức năng như bản Apps Script (báo cáo, thông báo, quản trị, xuất Excel, góp ý, sao lưu)
 
-**Trạng thái:** chờ bạn duyệt (mục 5). Làm trên nhánh `tuan5-baocao-thongbao`, gộp `main` khi bạn thử xong.
+**Trạng thái:** đã duyệt (19/12/2026, theo đề xuất mục 5), đang làm trên nhánh `tuan5-baocao-thongbao`, gộp `main` khi bạn thử xong. Số migration dời thành `0016_reports`, `0017_notify`, `0018_admin` (0015 đã dùng cho đính kèm khi test).
 
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` mục 2.3 (email, Telegram), 3 (ánh xạ `ReportService`, `NotifyService`, `TelegramService`, `ExportService`, `FeedbackService`, `AdminService`, `OpsService`), 8 (vận hành), 9 (lộ trình Tuần 5). Bản cũ: `src/ReportService.gs` (Dashboard, báo cáo thời gian), `src/NotifyService.gs` (sự kiện, nhắc ngưỡng / hạn, email 8h), `src/TelegramService.gs`, `src/ExportService.gs`, `src/FeedbackService.gs`, `src/AdminService.gs`, `src/OpsService.gs` (giám sát lỗi), `src/Config.gs` (`NOTIFY_EVENTS`, `FEEDBACK_KINDS`, các khóa cấu hình).
 
@@ -41,7 +41,7 @@ Cuối Tuần 5, trên `https://yeucauhisdongthap.pages.dev`, mọi chức năng
 - Hàm đọc là `SECURITY INVOKER`: RLS tự giới hạn task người dùng được xem, nên Dashboard / báo cáo không bao giờ lộ task ngoài quyền.
 - Mọi tính giờ dùng lại `_wh` / `_work_ctx` của Tuần 4 (đã nhanh và đã kiểm chứng khớp bản cũ).
 
-### 2.2 Báo cáo (migration `0015_reports`)
+### 2.2 Báo cáo (migration `0016_reports`)
 
 | Hàm | Làm gì |
 |---|---|
@@ -52,7 +52,7 @@ Cuối Tuần 5, trên `https://yeucauhisdongthap.pages.dev`, mọi chức năng
 
 Thêm index cho `status_log (at)` nếu đo thấy cần.
 
-### 2.3 Thông báo (migration `0016_notify`)
+### 2.3 Thông báo (migration `0017_notify`)
 
 **Sinh sự kiện ngay trong CSDL**, không phụ thuộc web:
 - Trigger trên `status_log` (mỗi lần chuyển bước) và trên `comments` sinh sự kiện theo đúng bảng `NOTIFY_EVENTS` cũ: chờ duyệt → Team Lead; trả về → BA; giao việc → DEV; chờ test → BA test; chưa OK / Lead trả về → DEV; test OK → Team Lead; hoàn thành → BA, DEV, BA test; bình luận → người tạo, DEV, BA test và người được nhắc `@tên` (chỉ người có quyền xem task).
@@ -88,7 +88,7 @@ Thêm index cho `status_log (at)` nếu đo thấy cần.
 - Thay cơ chế `poll()` của bản cũ bằng webhook: liên kết xong ngay, không phải chờ.
 - Gửi thử, hủy kết nối. Tin nhắn có mã task, tiêu đề, việc vừa xảy ra, người làm, link "Mở task".
 
-### 2.5 Quản trị, góp ý, log (migration `0017_admin`)
+### 2.5 Quản trị, góp ý, log (migration `0018_admin`)
 
 | Hàm / quyền | Làm gì |
 |---|---|
@@ -156,11 +156,11 @@ Sau khi đổi giờ làm việc hoặc ngày lễ, giờ chặng **đã ghi** t
 
 | Ngày | Việc |
 |---|---|
-| 1 | Migration `0015_reports`: `report_dashboard`, `report_time`, `report_months`, `export_tasks`; test SQL so khớp số liệu với cách tính bản cũ |
+| 1 | Migration `0016_reports`: `report_dashboard`, `report_time`, `report_months`, `export_tasks`; test SQL so khớp số liệu với cách tính bản cũ |
 | 2 | Web: Dashboard 2 tab, biểu đồ, bấm số mở Danh sách; xuất Excel Danh sách và báo cáo tháng |
-| 3 | Migration `0016_notify`: trigger sinh sự kiện, chuông; Edge Function `notify-dispatch` (email tức thời, gom tin), `pg_cron`; chuông trên web |
+| 3 | Migration `0017_notify`: trigger sinh sự kiện, chuông; Edge Function `notify-dispatch` (email tức thời, gom tin), `pg_cron`; chuông trên web |
 | 4 | Nhắc ngưỡng / hạn, email tổng hợp, giám sát, dọn dẹp; Telegram (webhook, kết nối, gửi thử) |
-| 5 | Migration `0017_admin`: Quản trị, góp ý, ghi lỗi; web các tab Quản trị và Góp ý; `backup.yml` + thử khôi phục |
+| 5 | Migration `0018_admin`: Quản trị, góp ý, ghi lỗi; web các tab Quản trị và Góp ý; `backup.yml` + thử khôi phục |
 | 6 | Nạp 20.000 task, đo tốc độ, sửa chỗ chậm; thử 3 vai trò; xóa dữ liệu test; ghi kết quả mục 9; bạn duyệt, gộp `main` |
 
 ---
