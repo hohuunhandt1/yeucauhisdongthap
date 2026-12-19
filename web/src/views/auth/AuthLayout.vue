@@ -19,7 +19,7 @@
       <div class="mx-auto w-full max-w-sm">
         <div class="mb-8 flex items-center gap-3 lg:hidden"><img src="/favicon.svg" alt="" class="size-10 rounded-xl" /><span class="font-semibold">Quản lý yêu cầu HIS – Đồng Tháp</span></div>
         <slot />
-        <p class="mt-10 text-center text-xs text-muted">Nhóm HIS L2 Đồng Tháp · Cần hỗ trợ, liên hệ Team Lead</p>
+        <p class="mt-10 text-center text-xs text-muted">Nhóm HIS L2 Đồng Tháp · Cần hỗ trợ, liên hệ Team Lead · <a href="/chinh-sach-rieng-tu" class="hover:underline">Quyền riêng tư</a></p>
       </div>
     </div>
   </div>

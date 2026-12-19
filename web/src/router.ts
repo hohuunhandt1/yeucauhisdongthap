@@ -10,6 +10,7 @@ export const router = createRouter({
     { path: '/dang-nhap', component: () => import('@/views/auth/LoginView.vue'), meta: { title: 'Đăng nhập', public: true } },
     { path: '/kich-hoat', component: () => import('@/views/auth/ActivateView.vue'), meta: { title: 'Kích hoạt tài khoản', public: true } },
     { path: '/dat-lai-mat-khau', component: () => import('@/views/auth/ResetPasswordView.vue'), meta: { title: 'Đặt lại mật khẩu', public: true } },
+    { path: '/chinh-sach-rieng-tu', component: () => import('@/views/PrivacyView.vue'), meta: { title: 'Chính sách quyền riêng tư', public: true } },
     { path: '/tinh-trang', component: () => import('@/views/SetupStatusView.vue'), meta: { title: 'Tình trạng hệ thống', public: true } },
     {
       path: '/',
@@ -54,4 +55,9 @@ router.beforeEach(async (to) => {
 router.afterEach((to) => {
   const t = to.meta.title as string | undefined
   document.title = (t ? `${t} · ` : '') + 'Quản lý yêu cầu HIS – Đồng Tháp'
+  // Quay về từ link email / Google: Supabase đã đọc phiên từ #access_token=… (auth.init chạy trước),
+  // xóa đoạn này khỏi thanh địa chỉ để không ai chép nhầm link có token.
+  if (/access_token=|refresh_token=/.test(window.location.hash)) {
+    history.replaceState(history.state, '', window.location.pathname + window.location.search)
+  }
 })

@@ -310,28 +310,28 @@ watch(tab, (t) => {
           <p v-if="membersErr" class="px-5 py-4 text-[13px] text-red-700">{{ membersErr }}</p>
           <div class="overflow-x-auto">
             <table class="w-full text-[13px]">
-              <thead class="bg-surface-2/60 text-left text-xs text-muted"><tr><th class="px-5 py-2.5 font-medium">Người dùng</th><th class="px-3 font-medium">Vai trò</th><th class="px-3 font-medium">Trạng thái</th><th class="px-3 font-medium">Đăng nhập bằng</th><th class="px-3 font-medium">Lần gần nhất</th><th class="px-3 font-medium" title="BA được tự duyệt yêu cầu của mình">Tự duyệt</th><th></th></tr></thead>
+              <thead class="bg-surface-2/60 text-left text-xs text-muted"><tr><th class="py-2.5 pr-2 pl-4 font-medium">Người dùng</th><th class="px-3 font-medium">Vai trò</th><th class="px-3 font-medium">Trạng thái</th><th class="hidden px-3 font-medium xl:table-cell">Đăng nhập bằng</th><th class="hidden px-3 font-medium xl:table-cell">Lần gần nhất</th><th class="px-3 font-medium" title="BA được tự duyệt yêu cầu của mình">Tự duyệt</th><th></th></tr></thead>
               <tbody class="divide-y divide-line">
                 <tr v-for="m in members" :key="m.id" :class="busyId === m.id && 'opacity-50'">
-                  <td class="px-5 py-2.5"><div class="flex items-center gap-2.5"><UserAvatar :name="m.name || m.email" size="md" /><div><div class="font-medium">{{ m.name }}</div><div class="text-xs text-muted">{{ m.email }}</div></div></div></td>
-                  <td class="px-3"><select v-model="m.role" class="input h-8 w-28" :disabled="m.id === me.id || m.status === 'REVOKED'" @change="saveMember(m)"><option v-for="r in (['LEAD', 'BA', 'DEV'] as const)" :key="r" :value="r">{{ ROLE_LABELS[r] }}</option></select></td>
+                  <td class="py-2.5 pr-2 pl-4"><div class="flex items-center gap-2.5"><UserAvatar :name="m.name || m.email" size="md" /><div><div class="font-medium">{{ m.name }}</div><div class="text-xs text-muted">{{ m.email }}</div><div class="mt-0.5 text-[11px] text-muted xl:hidden">{{ methodsOf(m).join(' · ') || '—' }} · {{ m.last_login_at ? timeAgo(m.last_login_at) : 'Chưa đăng nhập' }}</div></div></div></td>
+                  <td class="px-3"><select v-model="m.role" class="input h-8 w-24" :disabled="m.id === me.id || m.status === 'REVOKED'" @change="saveMember(m)"><option v-for="r in (['LEAD', 'BA', 'DEV'] as const)" :key="r" :value="r">{{ ROLE_LABELS[r] }}</option></select></td>
                   <td class="px-3">
                     <span class="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap" :class="statusTone[m.status]">{{ statusLabel[m.status] }}</span>
                     <div v-if="m.status === 'INVITED'" class="mt-0.5 text-[11px] whitespace-nowrap" :class="m.invite_expired ? 'text-red-700 dark:text-red-400' : 'text-muted'">{{ m.invite_expired ? 'Lời mời đã hết hạn' : `Hạn ${fmtDate(m.invite_expires_at!)}` }}</div>
                   </td>
-                  <td class="px-3"><span v-for="x in methodsOf(m)" :key="x" class="mr-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px]">{{ x }}</span><span v-if="m.status === 'INVITED'" class="text-muted">—</span></td>
-                  <td class="px-3 whitespace-nowrap text-muted">{{ m.last_login_at ? timeAgo(m.last_login_at) : 'Chưa đăng nhập' }}</td>
+                  <td class="hidden px-3 xl:table-cell"><span v-for="x in methodsOf(m)" :key="x" class="mr-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px]">{{ x }}</span><span v-if="m.status === 'INVITED'" class="text-muted">—</span></td>
+                  <td class="hidden px-3 whitespace-nowrap text-muted xl:table-cell">{{ m.last_login_at ? timeAgo(m.last_login_at) : 'Chưa đăng nhập' }}</td>
                   <td class="px-3"><input v-model="m.can_self_approve" type="checkbox" class="accent-brand-600" :disabled="m.role !== 'BA' || m.status === 'REVOKED'" @change="saveMember(m)" /></td>
-                  <td class="px-3 text-right whitespace-nowrap">
+                  <td class="px-3 text-right whitespace-nowrap"><div class="flex flex-col items-end gap-1 py-1">
                     <template v-if="m.status === 'INVITED'">
-                      <button class="mr-3 text-xs text-brand-700 hover:underline dark:text-brand-300" :disabled="!!busyId" @click="act(m, 'resend')">Gửi lại</button>
+                      <button class="text-xs text-brand-700 hover:underline dark:text-brand-300" :disabled="!!busyId" @click="act(m, 'resend')">Gửi lại</button>
                       <button class="text-xs text-red-700 hover:underline" :disabled="!!busyId" @click="act(m, 'revoke')">Thu hồi</button>
                     </template>
                     <template v-else-if="m.id !== me.id && m.status !== 'REVOKED'">
-                      <button v-if="m.status === 'ACTIVE'" class="mr-3 text-xs text-brand-700 hover:underline dark:text-brand-300" @click="resetFor(m)">Gửi link đặt lại MK</button>
+                      <button v-if="m.status === 'ACTIVE'" class="text-xs text-brand-700 hover:underline dark:text-brand-300" @click="resetFor(m)" title="Gửi email có link đặt lại mật khẩu">Đặt lại mật khẩu</button>
                       <button class="text-xs hover:underline" :class="m.status === 'LOCKED' ? 'text-emerald-700' : 'text-red-700'" :disabled="!!busyId" @click="act(m, m.status === 'LOCKED' ? 'unlock' : 'lock')">{{ m.status === 'LOCKED' ? 'Mở khóa' : 'Khóa' }}</button>
                     </template>
-                  </td>
+                  </div></td>
                 </tr>
                 <tr v-if="!members.length && !loadingMembers"><td colspan="7" class="px-5 py-8 text-center text-muted">Chưa có thành viên</td></tr>
               </tbody>

@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 2: đăng nhập thật, mời thành viên, cài đặt
 
-**Trạng thái:** **đã duyệt 18/12/2026**: đồng ý cả 5 đề xuất mục 6.
+**Trạng thái:** **đã xong 19/12/2026** (duyệt 18/12/2026, đồng ý cả 5 đề xuất mục 6). Kết quả ở mục 10.
 
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` mục 2.6 (đăng nhập), 6 (bảo mật), 9 (lộ trình Tuần 2); bản cũ `src/Auth.gs`, `src/UserService.gs`.
 **Điều kiện bắt đầu (đã đủ):** CSDL Tuần 1 đã chạy trên Supabase (bảng `profiles`, `invites`, RLS); bản mẫu giao diện đã duyệt; SMTP Gmail `hohuunhandt@gmail.com` gửi được email.
@@ -169,3 +169,34 @@ Làm trên nhánh `tuan2-dang-nhap`, có link xem trước của Cloudflare. G�
 | Link mời hết hạn (15 phút) trước khi người nhận mở | Email có hướng dẫn dự phòng bằng OTP; lời mời vẫn hiệu lực 7 ngày |
 | Mạng bệnh viện chặn `accounts.google.com` hoặc `*.supabase.co` | Vẫn còn OTP và mật khẩu; việc kiểm tra mạng ở bệnh viện (còn lại từ Tuần 0) nên làm trong tuần này |
 | GitHub Actions chưa có token | Dùng phương án dự phòng ở mục 4, không trễ lịch |
+
+## 10. Kết quả (19/12/2026)
+
+**Đã chạy trên Supabase:** migration `0010_auth` (test SQL 16/16 đạt) và `0011_otp_cho_nguoi_duoc_moi`; Edge Function `admin-members` (deploy bằng trình soạn thảo trên Dashboard vì chưa có token GitHub); cấu hình Auth, hook chặn email chưa mời, 5 mẫu email tiếng Việt; Google đã bật.
+
+**Google Cloud:** project `yeucauhisdongthap` đứng tên `hohuunhandt@gmail.com`, màn hình đồng ý ở chế độ production, OAuth client Web, trang chính sách `/chinh-sach-rieng-tu`.
+
+**Test tự động:** Vitest 42/42, build không lỗi.
+
+**Thử tay (máy phát triển, dữ liệu thật):**
+
+| Luồng | Kết quả |
+|---|---|
+| Mở trang cần đăng nhập khi chưa đăng nhập → về trang đăng nhập, xong quay lại đúng trang | Đạt |
+| Email chưa mời xin mã → câu báo chung, không lộ thành viên | Đạt |
+| Team Lead đăng nhập bằng mã OTP | Đạt (sau khi sửa lỗi email chưa xác nhận) |
+| Mời `hohuunhandt1@gmail.com` làm BA → nhận thư mời → kích hoạt, đặt mật khẩu | Đạt (sau khi sửa lỗi tài khoản cũ còn tồn tại) |
+| Khóa → đăng nhập bị chặn; mở khóa → dùng lại được | Đạt |
+| Quên mật khẩu → link email → đặt mật khẩu mới, đăng xuất thiết bị khác | Đạt |
+| Liên kết Google trong Bảo mật; đăng nhập bằng Google, có hỏi chọn tài khoản | Đạt |
+
+**Lỗi phát hiện và đã sửa trong lúc thử:**
+1. Tài khoản tạo bằng thư mời mà chưa bấm link thì không xin được mã OTP (Supabase coi là đăng ký mới) → hàm `confirm_invited`, trang đăng nhập tự gọi rồi xin mã lại.
+2. Mời lại email còn tài khoản cũ chưa dùng app thì không có thư → hàm mời xóa tài khoản cũ rồi gửi thư mời thật.
+3. Nút Google khi chưa bật ra trang lỗi Supabase → báo câu tiếng Việt.
+4. Sau khi quay về từ Google, token nằm trên thanh địa chỉ → tự xóa.
+5. Bảng Thành viên phải cuộn ngang → gọn lại, cột phụ gộp dưới email khi màn hình hẹp.
+
+**Ghi chú:** tài khoản bị khóa vẫn nhận được thư mã OTP (Supabase gửi), nhưng nhập mã bị từ chối.
+
+**Còn lại (không chặn Tuần 3):** secret `SUPABASE_ACCESS_TOKEN` trên GitHub để workflow sinh kiểu TypeScript; thu hồi `hohuunhandt1` sau UAT.
