@@ -26,5 +26,11 @@ select x.thao_tac, (pg_temp.measure(x.q)).* from (values
   ('Tìm giữa từ "BHYT"',                       $q$select public.task_search('{"text":"bhyt"}')$q$),
   ('Tìm theo mã "DTP-1234"',                   $q$select public.task_search('{"text":"DTP-1234"}')$q$),
   ('Trang 50 (sâu)',                           $q$select public.task_search('{"page":50}')$q$),
-  ('Chi tiết 1 task',                          $q$select public.task_detail((select id from public.tasks where legacy_ref = 'LOADTEST' order by id desc limit 1))$q$)
+  ('Chi tiết 1 task',                          $q$select public.task_detail((select id from public.tasks where legacy_ref = 'LOADTEST' order by id desc limit 1))$q$),
+  -- Tuần 4
+  ('Board (đang mở + hoàn thành 14 ngày)',     $q$select public.board_tasks('{}')$q$),
+  ('Việc của tôi',                             $q$select public.my_work()$q$),
+  ('Hàng chờ: chờ duyệt',                      $q$select public.task_search('{"quick":"myApproval"}')$q$),
+  ('Hàng chờ: chờ xác nhận',                   $q$select public.task_search('{"quick":"myConfirm"}')$q$),
+  ('Lọc nhanh: vượt ngưỡng',                   $q$select public.task_search('{"quick":"threshold"}')$q$)
 ) as x(thao_tac, q);

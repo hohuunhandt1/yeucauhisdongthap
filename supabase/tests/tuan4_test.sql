@@ -251,7 +251,7 @@ begin
   perform pg_temp.as_user(u_dev);
   j := public.board_tasks('{}');
   r := coalesce((select x ->> 'alert' from jsonb_array_elements(j -> 'items') x where x ->> 'id' = e), 'null');
-  j := public.task_search('{"quick":"threshold"}');
+  j := public.task_search(jsonb_build_object('quick', 'threshold', 'text', e));   -- CSDL có thể có sẵn task khác: lọc theo mã
   r := r || '/' || (j ->> 'total') || '/' || coalesce((j -> 'items' -> 0 ->> 'alert'), 'null');
   perform pg_temp.as_admin();
   if r = 'Quá hạn nhận/1/Quá hạn nhận' then passed := passed + 1; else fails := fails || format('Cảnh báo ngưỡng (ra %s)', r); end if;
@@ -267,7 +267,8 @@ begin
        || '/' || (j -> 'waiting' -> 0 ->> 'what') || '/' || (jsonb_array_length(j -> 'activity') > 0)::text;
   perform pg_temp.as_user(u_lead);
   j := public.my_work();
-  r := r || '/' || (j -> 'counts' ->> 'my_approval') || '/' || (j -> 'counts' ->> 'my_confirm');
+  r := r || '/' || ((j -> 'counts' ->> 'my_approval')::int - (select count(*) from public.tasks where not is_deleted and status = 'PENDING_APPROVAL' and id not in (e)))
+         || '/' || ((j -> 'counts' ->> 'my_confirm')::int - (select count(*) from public.tasks where not is_deleted and status = 'TEST_OK'));
   j := public.task_detail(e);
   r := r || '/' || (j -> 'waiting' ->> 'what') || '/' || jsonb_array_length(j -> 'actions');
   perform pg_temp.as_admin();
