@@ -208,10 +208,11 @@ async function sendReset() {
       <form v-else class="mt-5 space-y-4" @submit.prevent="signInPassword">
         <label class="block"><span class="field-label">Email</span><input v-model="email" type="email" class="input h-11" autocomplete="email" /></label>
         <label class="block">
-          <span class="field-label flex justify-between">Mật khẩu <button type="button" class="font-normal text-brand-700 hover:underline dark:text-brand-300" @click="switchMode('forgot')">Quên mật khẩu?</button></span>
+          <span class="field-label">Mật khẩu</span>
           <input v-model="password" type="password" class="input h-11" autocomplete="current-password" />
         </label>
         <UiButton type="submit" variant="primary" size="lg" class="w-full" :disabled="!emailOk || !password || busy">{{ busy ? 'Đang đăng nhập…' : 'Đăng nhập' }}</UiButton>
+        <p class="text-center text-[13px]"><button type="button" class="text-brand-700 hover:underline dark:text-brand-300" @click="switchMode('forgot')">Quên mật khẩu?</button></p>
       </form>
 
       <div class="my-6 flex items-center gap-3 text-xs text-muted"><span class="h-px flex-1 bg-line"></span>hoặc<span class="h-px flex-1 bg-line"></span></div>

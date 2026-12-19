@@ -18,7 +18,9 @@ const store = useProto() // chỉ dùng cho thông báo nổi (toast) và các m
 const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
-const me = computed(() => auth.profile!)
+// Hồ sơ có thể trống một nhịp (phiên vừa bị đăng xuất ở máy khác): dùng bản trống để trang không bị lỗi khi vẽ.
+const EMPTY_ME = { id: '', email: '', name: '', role: 'DEV' } as unknown as NonNullable<typeof auth.profile>
+const me = computed(() => auth.profile ?? EMPTY_ME)
 const lead = computed(() => auth.isLead)
 const TABS = computed(() => [
   { k: 'ho-so', label: 'Hồ sơ', icon: User },
@@ -107,10 +109,13 @@ async function toggleGoogle() {
   await loadSecurity()
 }
 const confirmOut = ref(false)
+const outBusy = ref(false)
 async function logoutOthers() {
-  await auth.signOut('others')
+  outBusy.value = true
+  const err = await auth.signOut('others')
+  outBusy.value = false
   confirmOut.value = false
-  store.toast('Đã đăng xuất khỏi mọi thiết bị khác')
+  store.toast(err || 'Đã đăng xuất khỏi mọi thiết bị khác. Máy này vẫn giữ đăng nhập.', err ? 'error' : 'ok')
 }
 
 /* ---------- Thành viên (Team Lead) ---------- */
@@ -296,7 +301,7 @@ watch(tab, (t) => {
             <UiButton variant="danger" @click="confirmOut = true"><LogOut />Đăng xuất mọi nơi</UiButton>
           </section>
           <UiModal v-model:open="confirmOut" title="Đăng xuất mọi thiết bị khác?" description="Các máy khác phải đăng nhập lại; máy này vẫn giữ đăng nhập.">
-            <template #footer><UiButton @click="confirmOut = false">Hủy</UiButton><UiButton variant="danger" @click="logoutOthers">Đăng xuất mọi nơi</UiButton></template>
+            <template #footer><UiButton @click="confirmOut = false">Hủy</UiButton><UiButton variant="danger" :disabled="outBusy" @click="logoutOthers">{{ outBusy ? 'Đang đăng xuất…' : 'Đăng xuất mọi nơi' }}</UiButton></template>
           </UiModal>
         </template>
 

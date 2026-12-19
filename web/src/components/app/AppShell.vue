@@ -27,7 +27,9 @@ const devSwitcher = import.meta.env.DEV
 // Trang task còn dùng dữ liệu mẫu: xem theo đúng vai trò thật của người đăng nhập.
 watch(() => auth.profile?.role, (r) => r && store.me.role !== r && store.switchRole(r), { immediate: true })
 const showMockBanner = computed(() => !route.path.startsWith('/cai-dat'))
+let leaving = false // tự bấm Đăng xuất: không báo "phiên đã kết thúc"
 async function logout() {
+  leaving = true
   await auth.signOut()
   await router.replace('/dang-nhap')
 }
@@ -36,6 +38,13 @@ const router = useRouter()
 const collapsed = ref(localStorage.getItem('sidebar') === 'mini')
 const mobileNav = ref(false)
 const palette = ref(false)
+// Phiên kết thúc khi đang mở app (đăng xuất ở máy khác, hết hạn): về trang đăng nhập.
+watch(() => auth.signedIn, (v, old) => {
+  if (old && !v && !leaving) {
+    auth.notice = 'Phiên đăng nhập đã kết thúc. Hãy đăng nhập lại.'
+    router.replace({ path: '/dang-nhap', query: { next: route.fullPath } })
+  }
+})
 watch(collapsed, (v) => localStorage.setItem('sidebar', v ? 'mini' : 'full'))
 watch(() => route.path, () => (mobileNav.value = false))
 

@@ -38,7 +38,9 @@ export const useAuth = defineStore('auth', () => {
       profile.value = null
       return
     }
-    const { data } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle()
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle()
+    // Lỗi mạng / lỗi tạm thời: giữ hồ sơ đang có, không làm trống giao diện.
+    if (error && profile.value?.id === uid) return
     profile.value = (data as Profile | null) ?? null
     if (profile.value?.theme) setTheme(profile.value.theme)
   }
@@ -137,12 +139,14 @@ export const useAuth = defineStore('auth', () => {
     const { error } = await sb().auth.resetPasswordForEmail(normEmail(email), { redirectTo: `${origin()}/dat-lai-mat-khau` })
     return error && !isHiddenOtpError(error) && error.status !== 400 ? authErrorMessage(error) : ''
   }
-  async function signOut(scope: 'local' | 'others' | 'global' = 'local') {
-    if (supabase) await supabase.auth.signOut({ scope })
+  /** Đăng xuất. Trả '' khi thành công, câu tiếng Việt khi lỗi. */
+  async function signOut(scope: 'local' | 'others' | 'global' = 'local'): Result {
+    const { error } = supabase ? await supabase.auth.signOut({ scope }) : { error: null }
     if (scope !== 'others') {
       session.value = null
       profile.value = null
     }
+    return error ? authErrorMessage(error) : ''
   }
 
   /* ---------- Kích hoạt, hồ sơ ---------- */
