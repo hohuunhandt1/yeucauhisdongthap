@@ -1,20 +1,25 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Building2, CalendarDays, Check, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
+import { Bell, Building2, CalendarDays, Check, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import { NOTIFY_EVENTS, ROLE_LABELS, UNITS, type Role } from '@/lib/domain'
-import { setTheme, themePref } from '@/lib/theme'
+import { setTheme, themePref, type ThemePref } from '@/lib/theme'
 import { fmtDate, timeAgo } from '@/lib/format'
+import { EMAIL_RE, passwordOk, passwordRules, urlAuthError } from '@/lib/auth-rules'
+import type { AuthInfo, Member } from '@/lib/types'
 import { SAMPLE_HOLIDAYS } from '@/mock/data'
 import { useProto } from '@/stores/proto'
+import { useAuth } from '@/stores/auth'
 
-const store = useProto()
+const store = useProto() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
+const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
-const lead = computed(() => store.me.role === 'LEAD')
+const me = computed(() => auth.profile!)
+const lead = computed(() => auth.isLead)
 const TABS = computed(() => [
   { k: 'ho-so', label: 'Hồ sơ', icon: User },
   { k: 'thong-bao', label: 'Thông báo', icon: Bell },
@@ -32,60 +37,162 @@ const TABS = computed(() => [
 const tab = ref(String(route.query.tab ?? 'ho-so'))
 watch(tab, (v) => router.replace({ query: { tab: v } }))
 watch(() => route.query.tab, (v) => v && (tab.value = String(v)))
+const welcome = ref(route.query.moi === '1')
 
-const profile = reactive({ name: store.me.name })
-const notif = reactive({ email: true, telegram: false, instant: true, digest: '08:00', events: NOTIFY_EVENTS.map(([k]) => k as string) })
+/* ---------- Hồ sơ ---------- */
+const profile = reactive({ name: me.value.name })
+const saving = ref(false)
+async function saveProfile() {
+  const name = profile.name.trim().replace(/\s+/g, ' ')
+  if (!name) return store.toast('Hãy nhập họ tên', 'error')
+  saving.value = true
+  const err = await auth.updateMe({ name })
+  saving.value = false
+  store.toast(err || 'Đã lưu hồ sơ', err ? 'error' : 'ok')
+}
 
-/* Bảo mật */
-const methods = computed(() => store.me.loginMethods)
-const hasPassword = computed(() => methods.value.includes('password'))
-const pw = reactive({ current: '', next: '', confirm: '' })
-const pwErr = computed(() => {
-  if (!pw.next) return ''
-  if (pw.next.length < 8 || !/[a-zA-Z]/.test(pw.next) || !/\d/.test(pw.next)) return 'Tối thiểu 8 ký tự, có cả chữ và số'
-  if (pw.confirm && pw.confirm !== pw.next) return 'Nhập lại chưa khớp'
-  return ''
+/* ---------- Thông báo ---------- */
+const ALL_EVENTS = NOTIFY_EVENTS.map(([k]) => k as string)
+const notif = reactive({
+  email: me.value.notify_email,
+  instant: me.value.notify_email_instant,
+  digest: me.value.digest_hour,
+  events: me.value.notify_events === null ? [...ALL_EVENTS] : me.value.notify_events.filter((e) => e !== 'NONE'),
 })
-function savePw() {
-  if (pwErr.value || !pw.next || pw.next !== pw.confirm || (hasPassword.value && !pw.current)) return
-  if (!hasPassword.value) store.me.loginMethods.push('password')
-  store.toast(hasPassword.value ? 'Đã đổi mật khẩu' : 'Đã đặt mật khẩu, lần sau có thể đăng nhập bằng email + mật khẩu')
-  Object.assign(pw, { current: '', next: '', confirm: '' })
-}
-function toggleGoogle() {
-  const m = store.me.loginMethods
-  if (m.includes('google')) {
-    if (m.length === 1) return store.toast('Không thể hủy cách đăng nhập cuối cùng còn lại', 'error')
-    m.splice(m.indexOf('google'), 1)
-    store.toast('Đã hủy liên kết Google')
-  } else {
-    m.push('google')
-    store.toast('Đã liên kết tài khoản Google ' + store.me.email)
-  }
+async function saveNotif() {
+  saving.value = true
+  const events = notif.events.length === ALL_EVENTS.length ? null : notif.events.length ? notif.events : ['NONE']
+  const err = await auth.updateMe({ notify_email: notif.email, notify_email_instant: notif.instant, digest_hour: notif.digest, notify_events: events })
+  saving.value = false
+  welcome.value = false
+  store.toast(err || 'Đã lưu cài đặt thông báo', err ? 'error' : 'ok')
 }
 
-/* Thành viên */
+/* ---------- Giao diện ---------- */
+async function chooseTheme(t: ThemePref) {
+  setTheme(t)
+  await auth.updateMe({ theme: t })
+}
+
+/* ---------- Bảo mật ---------- */
+const info = ref<AuthInfo | null>(null)
+const hasPassword = computed(() => !!info.value?.has_password)
+const hasGoogle = computed(() => !!info.value?.providers.includes('google'))
+const pw = reactive({ current: '', next: '', confirm: '' })
+const pwRules = computed(() => passwordRules(pw.next, pw.confirm))
+const pwBusy = ref(false)
+async function loadSecurity() {
+  info.value = await auth.authInfo()
+}
+async function savePw() {
+  if (!passwordOk(pw.next, pw.confirm)) return store.toast('Mật khẩu mới chưa đạt yêu cầu', 'error')
+  if (hasPassword.value && !pw.current) return store.toast('Hãy nhập mật khẩu hiện tại', 'error')
+  pwBusy.value = true
+  const had = hasPassword.value
+  const err = await auth.setPassword(pw.next, had ? pw.current : undefined)
+  pwBusy.value = false
+  if (err) return store.toast(err, 'error')
+  store.toast(had ? 'Đã đổi mật khẩu' : 'Đã đặt mật khẩu, lần sau có thể đăng nhập bằng email + mật khẩu')
+  Object.assign(pw, { current: '', next: '', confirm: '' })
+  await loadSecurity()
+}
+async function toggleGoogle() {
+  if (!hasGoogle.value) {
+    const err = await auth.linkGoogle()
+    if (err) store.toast(err, 'error')
+    return // trình duyệt chuyển sang Google
+  }
+  const err = await auth.unlinkGoogle()
+  store.toast(err || 'Đã hủy liên kết Google', err ? 'error' : 'ok')
+  await loadSecurity()
+}
+const confirmOut = ref(false)
+async function logoutOthers() {
+  await auth.signOut('others')
+  confirmOut.value = false
+  store.toast('Đã đăng xuất khỏi mọi thiết bị khác')
+}
+
+/* ---------- Thành viên (Team Lead) ---------- */
+const members = ref<Member[]>([])
+const membersErr = ref('')
+const loadingMembers = ref(false)
+async function loadMembers() {
+  loadingMembers.value = true
+  const r = await auth.members()
+  members.value = r.rows
+  membersErr.value = r.error
+  loadingMembers.value = false
+}
 const invite = ref(false)
 const inv = reactive({ email: '', name: '', role: 'BA' as Role })
-function sendInvite() {
-  if (!/^\S+@\S+\.\S+$/.test(inv.email) || !inv.name) return store.toast('Nhập đủ email và họ tên', 'error')
-  store.people.push({ id: `u${Date.now()}`, name: inv.name, email: inv.email, role: inv.role, status: 'INVITED', canSelfApprove: false, loginMethods: [], lastLogin: null, color: '#64748b' })
-  store.toast(`Đã gửi lời mời tới ${inv.email}`)
+const busyId = ref('')
+async function sendInvite() {
+  if (!EMAIL_RE.test(inv.email.trim()) || !inv.name.trim()) return store.toast('Nhập đủ email và họ tên', 'error')
+  busyId.value = 'invite'
+  const r = await auth.adminMembers({ action: 'invite', email: inv.email, name: inv.name, role: inv.role })
+  busyId.value = ''
+  if (r.error) return store.toast(r.error, 'error')
+  store.toast(r.data?.emailSent === false
+    ? `Đã tạo lời mời cho ${inv.email}. Người này đã có tài khoản: nhắc họ đăng nhập bằng mã qua email để kích hoạt.`
+    : `Đã gửi lời mời tới ${inv.email}`)
   invite.value = false
   Object.assign(inv, { email: '', name: '', role: 'BA' })
+  await loadMembers()
 }
-const METHOD_LABEL = { otp: 'OTP', password: 'Mật khẩu', google: 'Google' }
-const statusTone = { ACTIVE: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300', INVITED: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300', LOCKED: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300' }
-const statusLabel = { ACTIVE: 'Đang hoạt động', INVITED: 'Đã mời', LOCKED: 'Đã khóa' }
+async function act(m: Member, action: 'resend' | 'revoke' | 'lock' | 'unlock') {
+  const ask = { revoke: `Thu hồi lời mời của ${m.email}?`, lock: `Khóa tài khoản ${m.name}? Người này sẽ không đăng nhập được bằng bất kỳ cách nào.`, resend: '', unlock: '' }[action]
+  if (ask && !window.confirm(ask)) return
+  busyId.value = m.id
+  const r = await auth.adminMembers({ action, id: m.id })
+  busyId.value = ''
+  if (r.error) return store.toast(r.error, 'error')
+  store.toast({ resend: `Đã gửi lại lời mời tới ${m.email}`, revoke: `Đã thu hồi lời mời của ${m.email}`, lock: `Đã khóa ${m.name}`, unlock: `Đã mở khóa ${m.name}` }[action])
+  await loadMembers()
+}
+async function saveMember(m: Member) {
+  busyId.value = m.id
+  const err = await auth.updateMember(m.id, m.name, m.role, m.can_self_approve)
+  busyId.value = ''
+  store.toast(err || `Đã lưu ${m.name}`, err ? 'error' : 'ok')
+  if (err) await loadMembers()
+}
+async function resetFor(m: Member) {
+  const err = await auth.sendResetFor(m.email)
+  store.toast(err || `Đã gửi email đặt lại mật khẩu tới ${m.email}`, err ? 'error' : 'ok')
+}
+const METHOD_LABEL: Record<string, string> = { email: 'OTP', password: 'Mật khẩu', google: 'Google' }
+const methodsOf = (m: Member) => [...m.providers.filter((p) => p !== 'email').map((p) => METHOD_LABEL[p] ?? p), ...(m.has_password ? ['Mật khẩu'] : []), ...(m.providers.includes('email') ? ['OTP'] : [])]
+const statusTone: Record<string, string> = { ACTIVE: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300', INVITED: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300', LOCKED: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300', REVOKED: 'bg-slate-100 text-slate-500 dark:bg-slate-900 dark:text-slate-400' }
+const statusLabel: Record<string, string> = { ACTIVE: 'Đang hoạt động', INVITED: 'Đã mời', LOCKED: 'Đã khóa', REVOKED: 'Đã thu hồi' }
 
+/* ---------- Mục quản trị còn là bản mẫu (Tuần 5) ---------- */
 const config = reactive({ workHours: '07:30-11:30,13:30-17:00', workDays: '1,2,3,4,5', devDays: 3, baDays: 1, sla: 'URGENT:1,HIGH:3,MEDIUM:5,LOW:10', dueSoon: 1, digest: 8, maxMb: 5, notifyThreshold: true })
 const holidays = ref([...SAMPLE_HOLIDAYS])
 const newHoliday = reactive({ date: '', name: '' })
+
+onMounted(async () => {
+  const urlErr = urlAuthError(window.location.href)
+  if (urlErr) {
+    store.toast(urlErr, 'error')
+    history.replaceState(null, '', `/cai-dat?tab=${tab.value}`)
+  }
+  // Vừa quay về từ Google sau khi liên kết: chỉ giữ Gmail trùng email được mời.
+  const wrong = await auth.enforceGoogleEmail()
+  if (wrong) store.toast(wrong, 'error')
+})
+watch(tab, (t) => {
+  if (t === 'bao-mat') loadSecurity()
+  if (t === 'thanh-vien' && lead.value) loadMembers()
+}, { immediate: true })
 </script>
 
 <template>
   <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
     <h1 class="mb-5 text-xl font-semibold">Cài đặt</h1>
+    <div v-if="welcome" class="mb-5 rounded-xl border border-brand-200 bg-brand-50 p-4 text-[13px] text-brand-900 dark:border-brand-800 dark:bg-brand-900/50 dark:text-brand-100">
+      <b>Chào mừng {{ me.name }}!</b> Tài khoản đã kích hoạt. Hãy chọn cách nhận thông báo rồi bấm Lưu.
+    </div>
     <div class="grid gap-6 md:grid-cols-[210px_1fr]">
       <nav class="flex gap-1 overflow-x-auto md:flex-col">
         <template v-for="(t, i) in TABS" :key="t.k">
@@ -100,15 +207,15 @@ const newHoliday = reactive({ date: '', name: '' })
         <!-- Hồ sơ -->
         <section v-if="tab === 'ho-so'" class="card space-y-5 p-6">
           <div class="flex items-center gap-4">
-            <UserAvatar :id="store.me.id" size="lg" />
-            <div><div class="font-semibold">{{ store.me.name }}</div><div class="text-[13px] text-muted">{{ store.me.email }} · {{ ROLE_LABELS[store.me.role] }}</div></div>
+            <UserAvatar :name="me.name || me.email" size="lg" />
+            <div><div class="font-semibold">{{ me.name }}</div><div class="text-[13px] text-muted">{{ me.email }} · {{ ROLE_LABELS[me.role] }}</div></div>
           </div>
-          <div class="grid max-w-xl gap-4 sm:grid-cols-2">
-            <label><span class="field-label">Họ tên</span><input v-model="profile.name" class="input" /></label>
-            <label><span class="field-label">Email</span><input :value="store.me.email" class="input" disabled /></label>
-          </div>
-          <p class="text-xs text-muted">Vai trò và quyền tự duyệt do Team Lead đặt.</p>
-          <UiButton variant="primary" @click="store.toast('Đã lưu hồ sơ')">Lưu</UiButton>
+          <form class="grid max-w-xl gap-4 sm:grid-cols-2" @submit.prevent="saveProfile">
+            <label><span class="field-label">Họ tên</span><input v-model="profile.name" class="input" maxlength="100" /></label>
+            <label><span class="field-label">Email</span><input :value="me.email" class="input" disabled /></label>
+            <p class="text-xs text-muted sm:col-span-2">Vai trò và quyền tự duyệt do Team Lead đặt.</p>
+            <UiButton type="submit" variant="primary" class="justify-self-start" :disabled="saving">Lưu</UiButton>
+          </form>
         </section>
 
         <!-- Thông báo -->
@@ -118,17 +225,19 @@ const newHoliday = reactive({ date: '', name: '' })
             <div class="mt-3 grid gap-3 sm:grid-cols-2">
               <label class="flex cursor-pointer items-start gap-3 rounded-lg border p-4" :class="notif.email ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-900/30' : 'border-line'">
                 <input v-model="notif.email" type="checkbox" class="mt-1 accent-brand-600" />
-                <span><b class="flex items-center gap-1.5"><Mail class="size-4" />Email</b><span class="text-[13px] text-muted">{{ store.me.email }}</span></span>
+                <span><b class="flex items-center gap-1.5"><Mail class="size-4" />Email</b><span class="text-[13px] text-muted">{{ me.email }}</span></span>
               </label>
-              <label class="flex cursor-pointer items-start gap-3 rounded-lg border p-4" :class="notif.telegram ? 'border-brand-500 bg-brand-50/50 dark:bg-brand-900/30' : 'border-line'">
-                <input v-model="notif.telegram" type="checkbox" class="mt-1 accent-brand-600" />
-                <span><b class="flex items-center gap-1.5"><Send class="size-4" />Telegram</b><span class="text-[13px] text-muted">{{ notif.telegram ? 'Mở bot và bấm Start để liên kết' : 'Chưa liên kết' }}</span></span>
-              </label>
+              <div class="flex items-start gap-3 rounded-lg border border-dashed border-line p-4 opacity-70">
+                <Send class="mt-0.5 size-4" />
+                <span><b>Telegram</b><span class="block text-[13px] text-muted">Sắp có: kết nối bot Telegram</span></span>
+              </div>
             </div>
           </div>
           <div class="grid max-w-xl gap-4 sm:grid-cols-2">
-            <label class="flex items-center gap-2 text-[13px]"><input v-model="notif.instant" type="checkbox" class="accent-brand-600" />Gửi email ngay khi có sự kiện</label>
-            <label class="flex items-center gap-2 text-[13px]">Email tổng hợp mỗi ngày lúc <input v-model="notif.digest" type="time" class="input h-8 w-28" /></label>
+            <label class="flex items-center gap-2 text-[13px]"><input v-model="notif.instant" type="checkbox" class="accent-brand-600" :disabled="!notif.email" />Gửi email ngay khi có sự kiện</label>
+            <label class="flex items-center gap-2 text-[13px]">Email tổng hợp mỗi ngày lúc
+              <select v-model.number="notif.digest" class="input h-8 w-24" :disabled="!notif.email"><option v-for="h in 24" :key="h" :value="h - 1">{{ String(h - 1).padStart(2, '0') }}:00</option></select>
+            </label>
           </div>
           <div>
             <h2 class="font-semibold">Sự kiện muốn nhận</h2>
@@ -139,14 +248,15 @@ const newHoliday = reactive({ date: '', name: '' })
               </label>
             </div>
           </div>
-          <UiButton variant="primary" @click="store.toast('Đã lưu cài đặt thông báo')">Lưu</UiButton>
+          <UiButton variant="primary" :disabled="saving" @click="saveNotif">Lưu</UiButton>
         </section>
 
         <!-- Giao diện -->
         <section v-else-if="tab === 'giao-dien'" class="card p-6">
           <h2 class="font-semibold">Chế độ hiển thị</h2>
+          <p class="mt-1 text-[13px] text-muted">Lưu theo tài khoản, áp dụng trên mọi máy bạn đăng nhập.</p>
           <div class="mt-4 grid max-w-xl grid-cols-3 gap-3">
-            <button v-for="[k, l, icon] in ([['light', 'Sáng', Sun], ['dark', 'Tối', Moon], ['system', 'Theo máy', Monitor]] as const)" :key="k" class="flex flex-col items-center gap-2 rounded-xl border-2 p-4 text-[13px] font-medium" :class="themePref === k ? 'border-brand-600' : 'border-line hover:border-brand-300'" @click="setTheme(k)">
+            <button v-for="[k, l, icon] in ([['light', 'Sáng', Sun], ['dark', 'Tối', Moon], ['system', 'Theo máy', Monitor]] as const)" :key="k" class="flex flex-col items-center gap-2 rounded-xl border-2 p-4 text-[13px] font-medium" :class="themePref === k ? 'border-brand-600' : 'border-line hover:border-brand-300'" @click="chooseTheme(k)">
               <component :is="icon" class="size-6" />{{ l }}<Check v-if="themePref === k" class="size-4 text-brand-600" />
             </button>
           </div>
@@ -156,72 +266,90 @@ const newHoliday = reactive({ date: '', name: '' })
         <template v-else-if="tab === 'bao-mat'">
           <section class="card p-6">
             <h2 class="font-semibold">Cách đăng nhập của bạn</h2>
-            <p class="mt-1 text-[13px] text-muted">Luôn có thể đăng nhập bằng mã OTP gửi về email {{ store.me.email }}.</p>
+            <p class="mt-1 text-[13px] text-muted">Luôn có thể đăng nhập bằng mã OTP gửi về email {{ me.email }}.</p>
             <div class="mt-4 divide-y divide-line rounded-lg border border-line">
               <div class="flex items-center gap-3 px-4 py-3"><Mail class="size-5 text-muted" /><div class="flex-1"><b>Mã OTP qua email</b><div class="text-xs text-muted">Luôn bật</div></div><span class="text-xs font-medium text-emerald-700 dark:text-emerald-400">Đang dùng</span></div>
-              <div class="flex items-center gap-3 px-4 py-3"><KeyRound class="size-5 text-muted" /><div class="flex-1"><b>Email + mật khẩu</b><div class="text-xs text-muted">{{ hasPassword ? 'Đã đặt mật khẩu' : 'Chưa đặt mật khẩu' }}</div></div><span v-if="hasPassword" class="text-xs font-medium text-emerald-700 dark:text-emerald-400">Đang dùng</span></div>
+              <div class="flex items-center gap-3 px-4 py-3"><KeyRound class="size-5 text-muted" /><div class="flex-1"><b>Email + mật khẩu</b><div class="text-xs text-muted">{{ info ? (hasPassword ? 'Đã đặt mật khẩu' : 'Chưa đặt mật khẩu') : 'Đang tải…' }}</div></div><span v-if="hasPassword" class="text-xs font-medium text-emerald-700 dark:text-emerald-400">Đang dùng</span></div>
               <div class="flex items-center gap-3 px-4 py-3">
                 <svg class="size-5" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.56c2.08-1.92 3.28-4.74 3.28-8.09z" /><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.56-2.76c-.98.66-2.23 1.06-3.72 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84A11 11 0 0 0 12 23z" /><path fill="#FBBC05" d="M5.84 14.1A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.1V7.06H2.18A11 11 0 0 0 1 12c0 1.78.43 3.45 1.18 4.94l3.66-2.84z" /><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.31 9.14 5.38 12 5.38z" /></svg>
-                <div class="flex-1"><b>Tài khoản Google</b><div class="text-xs text-muted">Chỉ liên kết được Gmail trùng email được mời</div></div>
-                <UiButton size="sm" :variant="methods.includes('google') ? 'ghost' : 'outline'" @click="toggleGoogle">{{ methods.includes('google') ? 'Hủy liên kết' : 'Liên kết Google' }}</UiButton>
+                <div class="flex-1"><b>Tài khoản Google</b><div class="text-xs text-muted">{{ hasGoogle ? 'Đã liên kết' : 'Chỉ liên kết được Gmail trùng email được mời' }}</div></div>
+                <UiButton size="sm" :variant="hasGoogle ? 'ghost' : 'outline'" :disabled="!info" @click="toggleGoogle">{{ hasGoogle ? 'Hủy liên kết' : 'Liên kết Google' }}</UiButton>
               </div>
             </div>
           </section>
           <section class="card p-6">
             <h2 class="font-semibold">{{ hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu' }}</h2>
-            <div class="mt-4 grid max-w-md gap-3">
+            <form class="mt-4 grid max-w-md gap-3" @submit.prevent="savePw">
+              <input type="email" :value="me.email" autocomplete="username" class="hidden" readonly />
               <label v-if="hasPassword"><span class="field-label">Mật khẩu hiện tại</span><input v-model="pw.current" type="password" class="input" autocomplete="current-password" /></label>
               <label><span class="field-label">Mật khẩu mới</span><input v-model="pw.next" type="password" class="input" autocomplete="new-password" /></label>
               <label><span class="field-label">Nhập lại mật khẩu mới</span><input v-model="pw.confirm" type="password" class="input" autocomplete="new-password" /></label>
-              <p class="text-xs" :class="pwErr ? 'text-red-600' : 'text-muted'">{{ pwErr || 'Tối thiểu 8 ký tự, có cả chữ và số. Team Lead không xem được mật khẩu của bạn.' }}</p>
-              <UiButton variant="primary" class="justify-self-start" @click="savePw">{{ hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu' }}</UiButton>
-            </div>
+              <ul class="space-y-0.5 text-xs">
+                <li v-for="[l, v] in pwRules" :key="l" :class="v ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted'">{{ v ? '✓' : '○' }} {{ l }}</li>
+              </ul>
+              <p class="text-xs text-muted">Team Lead không xem được mật khẩu của bạn.</p>
+              <UiButton type="submit" variant="primary" class="justify-self-start" :disabled="pwBusy || !info">{{ hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu' }}</UiButton>
+            </form>
           </section>
           <section class="card flex flex-wrap items-center gap-4 p-6">
-            <div class="flex-1"><h2 class="font-semibold">Đăng xuất mọi thiết bị</h2><p class="text-[13px] text-muted">Dùng khi quên đăng xuất ở máy dùng chung tại đơn vị.</p></div>
-            <UiButton variant="danger" @click="store.toast('Đã đăng xuất khỏi mọi thiết bị khác')"><LogOut />Đăng xuất mọi nơi</UiButton>
+            <div class="flex-1"><h2 class="font-semibold">Đăng xuất mọi thiết bị khác</h2><p class="text-[13px] text-muted">Dùng khi quên đăng xuất ở máy dùng chung tại đơn vị. Máy này vẫn giữ đăng nhập.</p></div>
+            <UiButton variant="danger" @click="confirmOut = true"><LogOut />Đăng xuất mọi nơi</UiButton>
           </section>
+          <UiModal v-model:open="confirmOut" title="Đăng xuất mọi thiết bị khác?" description="Các máy khác phải đăng nhập lại; máy này vẫn giữ đăng nhập.">
+            <template #footer><UiButton @click="confirmOut = false">Hủy</UiButton><UiButton variant="danger" @click="logoutOthers">Đăng xuất mọi nơi</UiButton></template>
+          </UiModal>
         </template>
 
         <!-- Thành viên -->
         <section v-else-if="tab === 'thanh-vien'" class="card overflow-hidden">
           <div class="flex items-center gap-3 border-b border-line px-5 py-3.5">
-            <h2 class="font-semibold">Thành viên <span class="text-muted">({{ store.people.length }})</span></h2>
-            <UiButton size="sm" variant="primary" class="ml-auto" @click="invite = true"><Plus />Mời thành viên</UiButton>
+            <h2 class="font-semibold">Thành viên <span class="text-muted">({{ members.length }})</span></h2>
+            <UiButton size="icon" variant="ghost" class="ml-auto" title="Tải lại" @click="loadMembers"><RefreshCw :class="loadingMembers && 'animate-spin'" /></UiButton>
+            <UiButton size="sm" variant="primary" @click="invite = true"><Plus />Mời thành viên</UiButton>
           </div>
+          <p v-if="membersErr" class="px-5 py-4 text-[13px] text-red-700">{{ membersErr }}</p>
           <div class="overflow-x-auto">
             <table class="w-full text-[13px]">
-              <thead class="bg-surface-2/60 text-left text-xs text-muted"><tr><th class="px-5 py-2.5 font-medium">Người dùng</th><th class="px-3 font-medium">Vai trò</th><th class="px-3 font-medium">Trạng thái</th><th class="px-3 font-medium">Đăng nhập bằng</th><th class="px-3 font-medium">Lần gần nhất</th><th class="px-3 font-medium">Tự duyệt</th><th></th></tr></thead>
+              <thead class="bg-surface-2/60 text-left text-xs text-muted"><tr><th class="py-2.5 pr-2 pl-4 font-medium">Người dùng</th><th class="px-3 font-medium">Vai trò</th><th class="px-3 font-medium">Trạng thái</th><th class="hidden px-3 font-medium xl:table-cell">Đăng nhập bằng</th><th class="hidden px-3 font-medium xl:table-cell">Lần gần nhất</th><th class="px-3 font-medium" title="BA được tự duyệt yêu cầu của mình">Tự duyệt</th><th></th></tr></thead>
               <tbody class="divide-y divide-line">
-                <tr v-for="p in store.people" :key="p.id">
-                  <td class="px-5 py-2.5"><div class="flex items-center gap-2.5"><UserAvatar :id="p.id" size="md" /><div><div class="font-medium">{{ p.name }}</div><div class="text-xs text-muted">{{ p.email }}</div></div></div></td>
-                  <td class="px-3"><select v-model="p.role" class="input h-8 w-28" :disabled="p.id === store.me.id"><option v-for="r in (['LEAD', 'BA', 'DEV'] as const)" :key="r" :value="r">{{ ROLE_LABELS[r] }}</option></select></td>
-                  <td class="px-3"><span class="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap" :class="statusTone[p.status]">{{ statusLabel[p.status] }}</span></td>
-                  <td class="px-3"><span v-for="m in p.loginMethods" :key="m" class="mr-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px]">{{ METHOD_LABEL[m] }}</span><span v-if="!p.loginMethods.length" class="text-muted">—</span></td>
-                  <td class="px-3 whitespace-nowrap text-muted">{{ p.lastLogin ? timeAgo(p.lastLogin) : 'Chưa đăng nhập' }}</td>
-                  <td class="px-3"><input v-model="p.canSelfApprove" type="checkbox" class="accent-brand-600" :disabled="p.role !== 'BA'" /></td>
-                  <td class="px-3 text-right whitespace-nowrap">
-                    <button v-if="p.status === 'INVITED'" class="text-xs text-brand-700 hover:underline dark:text-brand-300" @click="store.toast(`Đã gửi lại lời mời tới ${p.email}`)">Gửi lại</button>
-                    <button v-else-if="p.id !== store.me.id" class="mr-3 text-xs text-brand-700 hover:underline dark:text-brand-300" @click="store.toast(`Đã gửi email đặt lại mật khẩu tới ${p.email}`)">Gửi link đặt lại MK</button>
-                    <button v-if="p.id !== store.me.id && p.status !== 'INVITED'" class="text-xs hover:underline" :class="p.status === 'LOCKED' ? 'text-emerald-700' : 'text-red-700'" @click="p.status = p.status === 'LOCKED' ? 'ACTIVE' : 'LOCKED'; store.toast(p.status === 'LOCKED' ? `Đã khóa ${p.name}, mọi phiên bị hủy` : `Đã mở khóa ${p.name}`)">{{ p.status === 'LOCKED' ? 'Mở khóa' : 'Khóa' }}</button>
+                <tr v-for="m in members" :key="m.id" :class="busyId === m.id && 'opacity-50'">
+                  <td class="py-2.5 pr-2 pl-4"><div class="flex items-center gap-2.5"><UserAvatar :name="m.name || m.email" size="md" /><div><div class="font-medium">{{ m.name }}</div><div class="text-xs text-muted">{{ m.email }}</div><div class="mt-0.5 text-[11px] text-muted xl:hidden">{{ methodsOf(m).join(' · ') || '—' }} · {{ m.last_login_at ? timeAgo(m.last_login_at) : 'Chưa đăng nhập' }}</div></div></div></td>
+                  <td class="px-3"><select v-model="m.role" class="input h-8 w-24" :disabled="m.id === me.id || m.status === 'REVOKED'" @change="saveMember(m)"><option v-for="r in (['LEAD', 'BA', 'DEV'] as const)" :key="r" :value="r">{{ ROLE_LABELS[r] }}</option></select></td>
+                  <td class="px-3">
+                    <span class="rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap" :class="statusTone[m.status]">{{ statusLabel[m.status] }}</span>
+                    <div v-if="m.status === 'INVITED'" class="mt-0.5 text-[11px] whitespace-nowrap" :class="m.invite_expired ? 'text-red-700 dark:text-red-400' : 'text-muted'">{{ m.invite_expired ? 'Lời mời đã hết hạn' : `Hạn ${fmtDate(m.invite_expires_at!)}` }}</div>
                   </td>
+                  <td class="hidden px-3 xl:table-cell"><span v-for="x in methodsOf(m)" :key="x" class="mr-1 rounded bg-surface-2 px-1.5 py-0.5 text-[11px]">{{ x }}</span><span v-if="m.status === 'INVITED'" class="text-muted">—</span></td>
+                  <td class="hidden px-3 whitespace-nowrap text-muted xl:table-cell">{{ m.last_login_at ? timeAgo(m.last_login_at) : 'Chưa đăng nhập' }}</td>
+                  <td class="px-3"><input v-model="m.can_self_approve" type="checkbox" class="accent-brand-600" :disabled="m.role !== 'BA' || m.status === 'REVOKED'" @change="saveMember(m)" /></td>
+                  <td class="px-3 text-right whitespace-nowrap"><div class="flex flex-col items-end gap-1 py-1">
+                    <template v-if="m.status === 'INVITED'">
+                      <button class="text-xs text-brand-700 hover:underline dark:text-brand-300" :disabled="!!busyId" @click="act(m, 'resend')">Gửi lại</button>
+                      <button class="text-xs text-red-700 hover:underline" :disabled="!!busyId" @click="act(m, 'revoke')">Thu hồi</button>
+                    </template>
+                    <template v-else-if="m.id !== me.id && m.status !== 'REVOKED'">
+                      <button v-if="m.status === 'ACTIVE'" class="text-xs text-brand-700 hover:underline dark:text-brand-300" @click="resetFor(m)" title="Gửi email có link đặt lại mật khẩu">Đặt lại mật khẩu</button>
+                      <button class="text-xs hover:underline" :class="m.status === 'LOCKED' ? 'text-emerald-700' : 'text-red-700'" :disabled="!!busyId" @click="act(m, m.status === 'LOCKED' ? 'unlock' : 'lock')">{{ m.status === 'LOCKED' ? 'Mở khóa' : 'Khóa' }}</button>
+                    </template>
+                  </div></td>
                 </tr>
+                <tr v-if="!members.length && !loadingMembers"><td colspan="7" class="px-5 py-8 text-center text-muted">Chưa có thành viên</td></tr>
               </tbody>
             </table>
           </div>
-          <UiModal v-model:open="invite" title="Mời thành viên" description="Người được mời nhận email, bấm link để kích hoạt tài khoản.">
-            <div class="grid gap-3 px-5 py-4">
+          <UiModal v-model:open="invite" title="Mời thành viên" description="Người được mời nhận email, bấm nút Kích hoạt (hoặc đăng nhập bằng mã qua email) trong 7 ngày.">
+            <form id="invite-form" class="grid gap-3 px-5 py-4" @submit.prevent="sendInvite">
               <label><span class="field-label">Email</span><input v-model="inv.email" type="email" class="input" placeholder="ten@gmail.com" /></label>
-              <label><span class="field-label">Họ tên</span><input v-model="inv.name" class="input" /></label>
+              <label><span class="field-label">Họ tên</span><input v-model="inv.name" class="input" maxlength="100" /></label>
               <label><span class="field-label">Vai trò</span><select v-model="inv.role" class="input"><option value="BA">BA</option><option value="DEV">DEV</option><option value="LEAD">Team Lead</option></select></label>
-            </div>
-            <template #footer><UiButton @click="invite = false">Hủy</UiButton><UiButton variant="primary" @click="sendInvite">Gửi lời mời</UiButton></template>
+            </form>
+            <template #footer><UiButton @click="invite = false">Hủy</UiButton><UiButton type="submit" form="invite-form" variant="primary" :disabled="busyId === 'invite'">{{ busyId === 'invite' ? 'Đang gửi…' : 'Gửi lời mời' }}</UiButton></template>
           </UiModal>
         </section>
 
-        <!-- Đơn vị -->
+        <!-- Đơn vị (bản mẫu) -->
         <section v-else-if="tab === 'don-vi'" class="card overflow-hidden">
-          <div class="flex items-center border-b border-line px-5 py-3.5"><h2 class="font-semibold">Đơn vị ({{ UNITS.length }})</h2><UiButton size="sm" class="ml-auto" @click="store.toast('Bản mẫu: thêm đơn vị', 'info')"><Plus />Thêm</UiButton></div>
+          <div class="flex items-center border-b border-line px-5 py-3.5"><h2 class="font-semibold">Đơn vị ({{ UNITS.length }})</h2><span class="ml-3 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span><UiButton size="sm" class="ml-auto" @click="store.toast('Thêm / sửa đơn vị có ở trang Quản trị (Tuần 5)', 'info')"><Plus />Thêm</UiButton></div>
           <div class="max-h-[60vh] overflow-auto">
             <table class="w-full text-[13px]">
               <thead class="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th class="px-5 py-2.5 font-medium">Mã</th><th class="px-3 font-medium">Tên đầy đủ</th><th class="px-3 font-medium">Tên ngắn</th><th class="px-3 font-medium">Cách viết khác (bí danh)</th></tr></thead>
@@ -232,10 +360,10 @@ const newHoliday = reactive({ date: '', name: '' })
           </div>
         </section>
 
-        <!-- Ngày lễ -->
+        <!-- Ngày lễ (bản mẫu) -->
         <section v-else-if="tab === 'ngay-le'" class="card p-6">
-          <h2 class="font-semibold">Ngày nghỉ lễ</h2>
-          <p class="mt-1 text-[13px] text-muted">Không tính giờ làm việc và hạn xử lý vào những ngày này.</p>
+          <h2 class="font-semibold">Ngày nghỉ lễ <span class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span></h2>
+          <p class="mt-1 text-[13px] text-muted">Không tính giờ làm việc và hạn xử lý vào những ngày này. Lưu thật từ Tuần 5.</p>
           <div class="mt-4 flex flex-wrap gap-2">
             <input v-model="newHoliday.date" type="date" class="input w-44" />
             <input v-model="newHoliday.name" class="input w-64" placeholder="Tên ngày lễ" />
@@ -246,9 +374,9 @@ const newHoliday = reactive({ date: '', name: '' })
           </ul>
         </section>
 
-        <!-- Cấu hình -->
+        <!-- Cấu hình (bản mẫu) -->
         <section v-else-if="tab === 'cau-hinh'" class="card space-y-5 p-6">
-          <h2 class="font-semibold">Cấu hình chung</h2>
+          <h2 class="font-semibold">Cấu hình chung <span class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span></h2>
           <div class="grid gap-4 sm:grid-cols-2">
             <label><span class="field-label">Giờ hành chính</span><input v-model="config.workHours" class="input font-mono" /></label>
             <label><span class="field-label">Ngày làm việc (1 = Thứ 2 … 7 = CN)</span><input v-model="config.workDays" class="input font-mono" /></label>
@@ -260,7 +388,7 @@ const newHoliday = reactive({ date: '', name: '' })
             <label><span class="field-label">Dung lượng file tối đa (MB)</span><input v-model.number="config.maxMb" type="number" min="1" class="input" /></label>
           </div>
           <label class="flex items-center gap-2 text-[13px]"><input v-model="config.notifyThreshold" type="checkbox" class="accent-brand-600" />Gửi email ngay khi task vượt ngưỡng (mỗi lần vượt chỉ nhắc 1 lần)</label>
-          <UiButton variant="primary" @click="store.toast('Đã lưu cấu hình')">Lưu cấu hình</UiButton>
+          <UiButton variant="primary" @click="store.toast('Lưu cấu hình thật có ở trang Quản trị (Tuần 5)', 'info')">Lưu cấu hình</UiButton>
         </section>
 
         <section v-else class="card p-10 text-center text-muted">Mục này chỉ dành cho Team Lead.</section>
