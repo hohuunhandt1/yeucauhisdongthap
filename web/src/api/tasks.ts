@@ -187,6 +187,12 @@ export async function createFilter(owner: string, name: string, query: Record<st
   if (error) throw toApiError(error)
   return data as SavedFilter
 }
+/** Đổi tên / bật tắt chia sẻ: chỉ người tạo (RLS); chỉ Team Lead được để chia sẻ. */
+export async function updateFilter(id: number, patch: { name?: string; shared?: boolean }) {
+  const { data, error } = await sb().from('filters').update(patch).eq('id', id).select().single()
+  if (error) throw toApiError(error)
+  return data as SavedFilter
+}
 export async function removeFilter(id: number) {
   const { error } = await sb().from('filters').delete().eq('id', id)
   if (error) throw toApiError(error)

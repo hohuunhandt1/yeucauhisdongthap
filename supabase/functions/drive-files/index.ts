@@ -303,6 +303,11 @@ async function handle(db: SupabaseClient, userDb: SupabaseClient, me: Me, body: 
         const { data: existing } = await db.from('attachments').select('*').eq('drive_file_id', f.id).maybeSingle()
         return { ok: true, attachment: existing }
       }
+      // Không ghi được bản ghi: chuyển file vừa tải vào Thùng rác Drive để không để lại file mồ côi (khôi phục được 30 ngày).
+      const t = await drive(token, `/drive/v3/files/${f.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }),
+      })
+      if (!t.ok) console.error('trash orphan', f.id, t.status)
       throw rpcError(error)
     }
     return { ok: true, attachment: data }

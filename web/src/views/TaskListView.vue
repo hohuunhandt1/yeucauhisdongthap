@@ -4,13 +4,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import {
-  AlertCircle, Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Columns3, Download, Flame, Loader2, Plus, Search, Trash2, X,
+  AlertCircle, Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Columns3, Download, Flame, Loader2, Pencil, Plus, Search, Trash2, X,
 } from 'lucide-vue-next'
 import FilterChip from '@/components/ui/FilterChip.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import PriorityTag from '@/components/ui/PriorityTag.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiModal from '@/components/ui/UiModal.vue'
 import { PRIORITIES, STATUSES, TASK_MODULES, TASK_TYPES, TYPE_LABEL, UNITS, UNIT_BY_CODE } from '@/lib/domain'
 import { fmtDate, timeAgo } from '@/lib/format'
 import {
@@ -18,7 +19,7 @@ import {
   type ListFilters, type ListKey,
 } from '@/lib/task-query'
 import { isDueSoon, isOverdue, threshold } from '@/lib/task-flags'
-import { createFilter, listFilters, removeFilter, searchTasks, type SavedFilter, type TaskRow } from '@/api/tasks'
+import { createFilter, listFilters, removeFilter, searchTasks, updateFilter, type SavedFilter, type TaskRow } from '@/api/tasks'
 import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
@@ -108,6 +109,26 @@ function delSaved(s: SavedFilter) {
 }
 const canDelSaved = (s: SavedFilter) => s.owner === auth.profile?.id || isLead.value
 
+/* Đổi tên bộ lọc (chỉ người tạo); Team Lead bật / tắt chia sẻ. */
+const editing = ref<SavedFilter | null>(null)
+const editName = ref('')
+const editShared = ref(false)
+const editOpen = computed({ get: () => !!editing.value, set: (v) => { if (!v) editing.value = null } })
+function startEdit(s: SavedFilter) {
+  editing.value = s
+  editName.value = s.name
+  editShared.value = s.shared
+}
+const updateM = useMutation({
+  mutationFn: () => updateFilter(editing.value!.id, { name: editName.value.trim(), ...(isLead.value ? { shared: editShared.value } : {}) }),
+  onSuccess: (f) => {
+    store.toast(`Đã lưu bộ lọc "${f.name}"`)
+    editing.value = null
+    qc.invalidateQueries({ queryKey: ['filters'] })
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+
 function clearAll() {
   text.value = ''
   const keep = typeof route.query.task === 'string' ? { task: route.query.task } : {}
@@ -167,7 +188,8 @@ const opt = computed(() => ({
         >
           {{ s.name }}<span v-if="s.shared" class="ml-1 opacity-70">· chung</span>
         </button>
-        <button v-if="canDelSaved(s)" class="ml-0.5 hidden rounded p-1 text-muted group-hover:inline-flex hover:text-red-600" :title="`Xóa bộ lọc ${s.name}`" @click="delSaved(s)"><Trash2 class="size-3.5" /></button>
+        <button v-if="s.owner === auth.profile?.id" class="ml-0.5 inline-flex rounded p-1 text-muted opacity-60 hover:text-ink hover:opacity-100" :title="`Đổi tên bộ lọc ${s.name}`" :aria-label="`Đổi tên bộ lọc ${s.name}`" @click="startEdit(s)"><Pencil class="size-3.5" /></button>
+        <button v-if="canDelSaved(s)" class="inline-flex rounded p-1 text-muted opacity-60 hover:text-red-600 hover:opacity-100" :title="`Xóa bộ lọc ${s.name}`" :aria-label="`Xóa bộ lọc ${s.name}`" @click="delSaved(s)"><Trash2 class="size-3.5" /></button>
       </span>
       <span v-if="!saved.data.value?.length && !hasFilter(filters)" class="text-[13px] text-muted">Chọn bộ lọc rồi bấm "Lưu bộ lọc này" để dùng lại lần sau.</span>
       <PopoverRoot v-if="hasFilter(filters)" v-model:open="saveOpen">
@@ -180,6 +202,13 @@ const opt = computed(() => ({
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
+      <UiModal v-model:open="editOpen" title="Sửa bộ lọc" width="max-w-sm">
+        <div class="space-y-3 px-5 py-4">
+          <label class="block text-[13px]">Tên bộ lọc<input v-model="editName" class="input mt-1" maxlength="60" @keydown.enter="editName.trim() && updateM.mutate()" /></label>
+          <label v-if="isLead" class="flex items-center gap-2 text-[13px]"><input v-model="editShared" type="checkbox" class="accent-brand-600" />Chia sẻ cho cả nhóm</label>
+        </div>
+        <template #footer><UiButton @click="editing = null">Hủy</UiButton><UiButton variant="primary" :disabled="!editName.trim() || updateM.isPending.value" @click="updateM.mutate()">Lưu</UiButton></template>
+      </UiModal>
     </div>
 
     <!-- Lọc nhanh -->
