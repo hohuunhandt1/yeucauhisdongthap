@@ -49,4 +49,5 @@ export const EVENT_TONE: Record<string, string> = {
   TEST_OK: 'TEST_OK',
   DONE: 'DONE',
   COMMENT: 'IN_PROGRESS',
+  FEEDBACK: 'PENDING_APPROVAL',
 }

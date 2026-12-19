@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 /**
  * Danh mục nghiệp vụ – chép nguyên từ src/Config.gs của bản Apps Script.
  * Tuần 1 (bản mẫu) dùng trực tiếp; từ Tuần 2 đọc từ các bảng danh mục trên Supabase.
@@ -131,8 +132,8 @@ const u = (code: string, name: string, short: string, aliases: string): Unit => 
   aliases: aliases ? aliases.split(';') : [],
 })
 
-/** 25 đơn vị – giữ nguyên UNIT_SEED. */
-export const UNITS: Unit[] = [
+/** Đơn vị đang dùng (chọn khi tạo task, lọc). Ban đầu là 25 đơn vị của UNIT_SEED; nạp lại từ CSDL khi mở app (applyUnits). */
+export const UNITS: Unit[] = reactive<Unit[]>([
   u('BVDKT', 'Bệnh viện đa khoa Tỉnh', 'BVĐK Tỉnh', 'BVĐK Tỉnh;BV đa khoa Tỉnh'),
   u('BVSD', 'Bệnh viện đa khoa Sa Đéc', 'BVĐK Sa Đéc', 'BVĐK Sa Đéc'),
   u('BVHN', 'Bệnh viện ĐKKV Hồng Ngự', 'BVĐKKV Hồng Ngự', 'BV Hồng Ngự'),
@@ -158,8 +159,21 @@ export const UNITS: Unit[] = [
   u('TTYT_HN2', 'Trung tâm Y tế khu vực Hồng Ngự 2', 'TTYT Hồng Ngự 2', ''),
   u('TTYT_TB', 'Trung tâm Y tế khu vực Thanh Bình', 'TTYT Thanh Bình', ''),
   u('TTYT_TM', 'Trung tâm Y tế khu vực Tháp Mười', 'TTYT Tháp Mười', ''),
-]
-export const UNIT_BY_CODE = Object.fromEntries(UNITS.map((x) => [x.code, x])) as Record<string, Unit>
+])
+/** Mọi đơn vị (kể cả đã ngừng dùng) theo mã – để hiện tên trên task cũ. */
+export const UNIT_BY_CODE = reactive(Object.fromEntries(UNITS.map((x) => [x.code, x]))) as Record<string, Unit>
+
+/** Dòng bảng units trong CSDL. */
+export interface UnitRow { code: string; full_name: string; short_name: string; aliases: string[]; area: string | null; active: boolean }
+/** Thay danh sách đơn vị bằng dữ liệu CSDL (giữ nguyên đối tượng để các trang đang mở tự cập nhật). */
+export function applyUnits(rows: UnitRow[]) {
+  if (!rows.length) return
+  const all = rows.map((r) => ({ code: r.code, name: r.full_name, short: r.short_name, aliases: r.aliases ?? [] }))
+  for (const k of Object.keys(UNIT_BY_CODE)) delete UNIT_BY_CODE[k]
+  for (const x of all) UNIT_BY_CODE[x.code] = x
+  const active = new Set(rows.filter((r) => r.active).map((r) => r.code))
+  UNITS.splice(0, UNITS.length, ...all.filter((x) => active.has(x.code)))
+}
 
 export const NOTIFY_EVENTS = [
   ['APPROVAL', 'Có yêu cầu chờ duyệt', 'Team Lead'],

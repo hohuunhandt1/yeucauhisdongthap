@@ -70,3 +70,39 @@ describe('Báo cáo', () => {
     expect(monthLabel('2026-01')).toBe('Tháng 1/2026')
   })
 })
+
+describe('Quản trị – nhập nhanh ngày lễ', () => {
+  it('đọc từng ngày, khoảng ngày, tên mặc định; báo dòng sai', async () => {
+    const { parseHolidayLines } = await import('@/api/admin')
+    const r = parseHolidayLines('01/01/2027 Tết Dương lịch\n05/02/2027 - 07/02/2027 Tết Nguyên đán\n\n30.04.2027\n31/02/2027 Sai\nabc')
+    expect(r.items).toEqual([
+      { date: '2027-01-01', name: 'Tết Dương lịch' },
+      { date: '2027-02-05', name: 'Tết Nguyên đán' },
+      { date: '2027-02-06', name: 'Tết Nguyên đán' },
+      { date: '2027-02-07', name: 'Tết Nguyên đán' },
+      { date: '2027-04-30', name: 'Ngày nghỉ' },
+    ])
+    expect(r.bad).toEqual(['31/02/2027 Sai', 'abc'])
+  })
+  it('khoảng ngày ngược hoặc quá 31 ngày bị chặn', async () => {
+    const { parseHolidayLines } = await import('@/api/admin')
+    expect(parseHolidayLines('10/02/2027 - 05/02/2027 x').bad).toHaveLength(1)
+    expect(parseHolidayLines('01/01/2027 - 15/03/2027 x').bad).toHaveLength(1)
+  })
+})
+
+describe('Quản trị – đơn vị nạp từ CSDL', () => {
+  it('chỉ đơn vị đang dùng vào danh sách chọn; mọi đơn vị vẫn tra được tên', async () => {
+    const { UNITS, UNIT_BY_CODE, applyUnits } = await import('@/lib/domain')
+    const before = UNITS.length
+    applyUnits([])
+    expect(UNITS.length).toBe(before) // danh sách rỗng (lỗi mạng) thì giữ nguyên
+    applyUnits([
+      { code: 'A1', full_name: 'Đơn vị A', short_name: 'ĐV A', aliases: ['A'], area: null, active: true },
+      { code: 'B2', full_name: 'Đơn vị B', short_name: 'ĐV B', aliases: [], area: null, active: false },
+    ])
+    expect(UNITS.map((u) => u.code)).toEqual(['A1'])
+    expect(UNIT_BY_CODE.B2.short).toBe('ĐV B')
+    expect(UNIT_BY_CODE.BVDKT).toBeUndefined()
+  })
+})

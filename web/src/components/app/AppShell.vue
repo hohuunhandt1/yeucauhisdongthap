@@ -5,7 +5,7 @@ import {
   DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from 'reka-ui'
-import { ChevronsLeft, LogOut, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
+import { ChevronsLeft, LogOut, MessageSquarePlus, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
@@ -14,6 +14,8 @@ import TaskDetail from './TaskDetail.vue'
 import CommandPalette from './CommandPalette.vue'
 import TransitionDialog from './TransitionDialog.vue'
 import NotificationBell from './NotificationBell.vue'
+import FeedbackDialog from './FeedbackDialog.vue'
+import { loadUnits } from '@/api/admin'
 import { useQuery } from '@tanstack/vue-query'
 import { myWork } from '@/api/workflow'
 import { useWorkflow } from '@/stores/workflow'
@@ -102,6 +104,9 @@ function onKey(e: KeyboardEvent) {
   }
 }
 onMounted(() => window.addEventListener('keydown', onKey))
+/** Đơn vị lấy từ CSDL (Team Lead thêm / sửa ở Cài đặt → Đơn vị). Lỗi thì dùng danh sách có sẵn. */
+onMounted(() => { loadUnits().catch(() => {}) })
+const feedback = ref(false)
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
@@ -143,6 +148,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span v-if="badge(n.to) && (!collapsed || mobileNav)" class="rounded-full bg-brand-500 px-1.5 text-[11px] leading-[18px] font-semibold text-white tabular-nums">{{ badge(n.to) }}</span>
         </RouterLink>
       </nav>
+      <button
+        class="mx-3 mb-1 flex h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] font-medium text-brand-200 hover:bg-white/6 hover:text-white"
+        :title="collapsed ? 'Góp ý / báo lỗi' : undefined"
+        @click="feedback = true"
+      >
+        <MessageSquarePlus class="size-[18px] shrink-0" /><span v-if="!collapsed || mobileNav" class="flex-1 truncate text-left">Góp ý / báo lỗi</span>
+      </button>
       <!-- Tài khoản đang đăng nhập: luôn thấy mình đang là Team Lead / BA / DEV -->
       <div class="mx-3 border-t border-white/10"></div>
       <RouterLink
@@ -164,6 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <button class="mx-3 mb-3 hidden h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] text-brand-300 hover:bg-white/6 lg:flex" @click="collapsed = !collapsed">
         <ChevronsLeft class="size-[18px] transition-transform" :class="collapsed && 'rotate-180'" /><span v-if="!collapsed">Thu gọn</span>
       </button>
+      <FeedbackDialog v-model:open="feedback" />
     </aside>
 
     <div class="flex min-w-0 flex-1 flex-col">

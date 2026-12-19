@@ -46,6 +46,7 @@ async function openItem(n: NotificationItem) {
   open.value = false
   if (!n.read) markRead(n.id).then(refresh).catch(() => {})
   if (n.task_id) router.push({ query: { ...route.query, task: n.task_id } })
+  else if (n.event === 'FEEDBACK') router.push('/gop-y')
 }
 async function readAll() {
   await markRead().catch(() => {})

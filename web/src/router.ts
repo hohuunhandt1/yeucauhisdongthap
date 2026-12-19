@@ -24,6 +24,7 @@ export const router = createRouter({
         { path: 'board', component: () => import('@/views/BoardView.vue'), meta: { title: 'Board' } },
         { path: 'hang-cho', component: () => import('@/views/QueueView.vue'), meta: { title: 'Hàng chờ Team Lead' } },
         { path: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: 'Dashboard' } },
+        { path: 'gop-y', component: () => import('@/views/FeedbackView.vue'), meta: { title: 'Góp ý / báo lỗi' } },
         { path: 'cai-dat', component: () => import('@/views/SettingsView.vue'), meta: { title: 'Cài đặt' } },
         { path: 'bo-thiet-ke', component: () => import('@/views/DesignSystemView.vue'), meta: { title: 'Bộ thiết kế' } },
       ],
