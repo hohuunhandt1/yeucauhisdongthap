@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { CheckCircle2, AlertCircle, Info } from 'lucide-vue-next'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 
-const store = useProto()
+const store = useUi()
 const icon = { ok: CheckCircle2, error: AlertCircle, info: Info }
 const tone = { ok: 'text-emerald-600', error: 'text-red-600', info: 'text-brand-600' }
 </script>

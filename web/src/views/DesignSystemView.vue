@@ -7,9 +7,9 @@ import PriorityTag from '@/components/ui/PriorityTag.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import FilterChip from '@/components/ui/FilterChip.vue'
 import { PRIORITIES, STATUSES } from '@/lib/domain'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 
-const store = useProto()
+const store = useUi()
 const shades = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]
 const chip = ref<string[]>(['a'])
 </script>
@@ -67,7 +67,7 @@ const chip = ref<string[]>(['a'])
         <div class="flex flex-wrap items-center gap-4">
           <PriorityTag v-for="[p] in PRIORITIES" :key="p" :priority="p" />
         </div>
-        <div class="flex flex-wrap items-center gap-4"><UserAvatar id="u1" with-name /><UserAvatar id="u5" with-name /><UserAvatar :id="null" with-name /></div>
+        <div class="flex flex-wrap items-center gap-4"><UserAvatar name="Nguyễn Văn A" with-name /><UserAvatar name="Trần Thị B" with-name /><UserAvatar :id="null" with-name /></div>
         <FilterChip v-model="chip" label="Bộ lọc" :options="[{ value: 'a', label: 'Đang chọn' }, { value: 'b', label: 'Lựa chọn khác' }]" />
       </section>
     </div>

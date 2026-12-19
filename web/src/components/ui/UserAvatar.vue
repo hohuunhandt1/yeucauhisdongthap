@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { initials } from '@/lib/format'
-import { useProto } from '@/stores/proto'
 import { colorOf, usePeople } from '@/stores/people'
 
-/** id: người thật (uuid, bảng profiles) hoặc người trong dữ liệu mẫu; name: hiện theo tên, màu suy ra từ tên. */
+/** id: người thật (uuid, bảng profiles); name: hiện theo tên, màu suy ra từ tên. */
 const props = withDefaults(defineProps<{ id?: string | null; name?: string | null; size?: 'xs' | 'sm' | 'md' | 'lg'; withName?: boolean }>(), { size: 'sm' })
-const store = useProto()
 const people = usePeople()
 const PALETTE = ['#0072BC', '#0e7490', '#7c3aed', '#be185d', '#b45309', '#15803d', '#4338ca', '#9f1239']
 const p = computed(() => {
@@ -17,7 +15,7 @@ const p = computed(() => {
   }
   const real = people.get(props.id)
   if (real) return { name: real.name || real.email, color: colorOf(real.id) }
-  return store.person(props.id)
+  return null
 })
 const sz = { xs: 'size-5 text-[9px]', sm: 'size-6 text-[10px]', md: 'size-8 text-xs', lg: 'size-11 text-sm' }
 </script>

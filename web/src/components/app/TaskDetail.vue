@@ -21,13 +21,13 @@ import { useUploads } from '@/lib/useUploads'
 import {
   addComment, deleteComment, deleteDraft, driveStatus, fetchAttachment, getTask, removeAttachment, type AttachmentRow, type HistoryRow,
 } from '@/api/tasks'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
 
 const props = defineProps<{ taskId: string; mode?: 'drawer' | 'page' }>()
 const emit = defineEmits<{ close: [] }>()
-const store = useProto() // thông báo nổi
+const store = useUi() // thông báo nổi
 const auth = useAuth()
 const people = usePeople()
 const router = useRouter()

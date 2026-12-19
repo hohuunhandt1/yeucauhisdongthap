@@ -19,12 +19,12 @@ import {
 } from '@/lib/task-query'
 import { isDueSoon, isOverdue, threshold } from '@/lib/task-flags'
 import { createFilter, listFilters, removeFilter, searchTasks, type SavedFilter, type TaskRow } from '@/api/tasks'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
 
 const PAGE_SIZE = 50
-const store = useProto() // thông báo nổi (toast)
+const store = useUi() // thông báo nổi (toast)
 const auth = useAuth()
 const people = usePeople()
 const route = useRoute()

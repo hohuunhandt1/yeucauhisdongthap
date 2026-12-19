@@ -10,11 +10,11 @@ import { fmtSize } from '@/lib/files'
 import { useUploads } from '@/lib/useUploads'
 import { ApiError, driveStatus, getTask, saveTask, type TaskFull } from '@/api/tasks'
 import { supabase } from '@/lib/supabase'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
 
-const store = useProto() // thông báo nổi
+const store = useUi() // thông báo nổi
 const auth = useAuth()
 const people = usePeople()
 const route = useRoute()

@@ -10,12 +10,12 @@ import { setTheme, themePref, type ThemePref } from '@/lib/theme'
 import { fmtDate, timeAgo } from '@/lib/format'
 import { EMAIL_RE, passwordOk, passwordRules, urlAuthError } from '@/lib/auth-rules'
 import type { AuthInfo, Member } from '@/lib/types'
-import { SAMPLE_HOLIDAYS } from '@/mock/data'
-import { useProto } from '@/stores/proto'
+import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
+import { supabase } from '@/lib/supabase'
 import { driveConnectUrl, driveDisconnect, driveStatus, type DriveStatus } from '@/api/tasks'
 
-const store = useProto() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
+const store = useUi() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
 const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
@@ -215,8 +215,16 @@ async function disconnectDrive() {
 
 /* ---------- Mục quản trị còn là bản mẫu (Tuần 5) ---------- */
 const config = reactive({ workHours: '07:30-11:30,13:30-17:00', workDays: '1,2,3,4,5', devDays: 3, baDays: 1, sla: 'URGENT:1,HIGH:3,MEDIUM:5,LOW:10', dueSoon: 1, digest: 8, maxMb: 5, notifyThreshold: true })
-const holidays = ref([...SAMPLE_HOLIDAYS])
-const newHoliday = reactive({ date: '', name: '' })
+/** Ngày lễ: đọc từ bảng holidays (thêm / xóa ở trang Quản trị, Tuần 5). */
+const holidays = ref<{ date: string; name: string }[]>([])
+const holidaysLoaded = ref(false)
+watch(() => route.query.tab, async (t) => {
+  if (t !== 'ngay-le' || holidaysLoaded.value || !supabase) return
+  const { data, error } = await supabase.from('holidays').select('date, name').order('date')
+  if (error) store.toast(error.message, 'error')
+  holidays.value = data ?? []
+  holidaysLoaded.value = true
+}, { immediate: true })
 
 onMounted(async () => {
   const urlErr = urlAuthError(window.location.href)
@@ -413,17 +421,13 @@ watch(tab, (t) => {
           </div>
         </section>
 
-        <!-- Ngày lễ (bản mẫu) -->
+        <!-- Ngày lễ (chỉ xem) -->
         <section v-else-if="tab === 'ngay-le'" class="card p-6">
-          <h2 class="font-semibold">Ngày nghỉ lễ <span class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span></h2>
-          <p class="mt-1 text-[13px] text-muted">Không tính giờ làm việc và hạn xử lý vào những ngày này. Lưu thật từ Tuần 5.</p>
-          <div class="mt-4 flex flex-wrap gap-2">
-            <input v-model="newHoliday.date" type="date" class="input w-44" />
-            <input v-model="newHoliday.name" class="input w-64" placeholder="Tên ngày lễ" />
-            <UiButton variant="primary" @click="newHoliday.date && newHoliday.name && (holidays.push({ ...newHoliday }), Object.assign(newHoliday, { date: '', name: '' }))"><Plus />Thêm</UiButton>
-          </div>
+          <h2 class="font-semibold">Ngày nghỉ lễ</h2>
+          <p class="mt-1 text-[13px] text-muted">Không tính giờ làm việc và hạn xử lý vào những ngày này. Thêm / xóa ngày lễ có ở trang Quản trị (Tuần 5).</p>
           <ul class="mt-4 divide-y divide-line rounded-lg border border-line">
-            <li v-for="(h, i) in holidays" :key="h.date + i" class="flex items-center gap-4 px-4 py-2.5 text-[13px]"><span class="w-24 font-medium tabular-nums">{{ fmtDate(h.date) }}</span><span class="flex-1">{{ h.name }}</span><button class="text-xs text-red-700 hover:underline" @click="holidays.splice(i, 1)">Xóa</button></li>
+            <li v-for="h in holidays" :key="h.date" class="flex items-center gap-4 px-4 py-2.5 text-[13px]"><span class="w-24 font-medium tabular-nums">{{ fmtDate(h.date) }}</span><span class="flex-1">{{ h.name }}</span></li>
+            <li v-if="holidaysLoaded && !holidays.length" class="px-4 py-6 text-center text-[13px] text-muted">Chưa có ngày lễ nào.</li>
           </ul>
         </section>
 

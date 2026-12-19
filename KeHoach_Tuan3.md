@@ -217,4 +217,4 @@ Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đ
 ### 9.4 Ghi chú
 
 - Dữ liệu test đã xóa 19/12/2026 bằng `loadtest_reset.sql` (5.000 task LOADTEST, 9 tài khoản thử, các nháp thử đã xóa mềm DTP-5016..5018). CSDL còn 0 task, task thật đầu tiên sẽ là DTP-0001. File thử trên Drive (DTP-5017, DTP-5018) vẫn còn trong thư mục, xóa tay nếu muốn.
-- Board, Hàng chờ, Trang chủ, Báo cáo vẫn là dữ liệu mẫu (có dòng nhắc "Dữ liệu mẫu"), chuyển sang dữ liệu thật ở Tuần 4–5.
+- Đã bỏ toàn bộ dữ liệu mẫu trong code (19/12): Việc của tôi, Board, Hàng chờ (Tuần 4) và Dashboard (Tuần 5) tạm hiện trang "có ở Tuần …"; chuông thông báo trống đến Tuần 4; mục Ngày lễ đọc bảng `holidays` thật (hiện chưa có ngày nào, nhập ở Tuần 5).
