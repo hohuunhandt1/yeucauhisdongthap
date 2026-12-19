@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 4: chạy hết vòng đời task (chuyển trạng thái, Hàng chờ, Board, Việc của tôi)
 
-**Trạng thái:** chờ bạn duyệt (mục 5). Làm trên nhánh `tuan4-workflow`, gộp `main` khi bạn thử xong.
+**Trạng thái:** đã duyệt (19/12/2026), đã làm xong và thử xong trên nhánh `tuan4-workflow`; chờ bạn đồng ý gộp `main`. Kết quả ở mục 9.
 
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` mục 3 (ánh xạ `WorkflowService.gs`, `WorkTime.gs`), 5 (hiệu năng, Realtime), 9 (lộ trình Tuần 4); bản cũ `src/WorkflowService.gs` (12 bước chuyển, cộng giờ, xác nhận hàng loạt, Board, cảnh báo ngưỡng), `src/Config.gs` (`TRANSITION_SEED`, `SLA_DAYS`, ngưỡng); bản mẫu giao diện Tuần 1 đã duyệt (Board, Hàng chờ, Việc của tôi; lấy lại từ lịch sử git).
 **Điều kiện bắt đầu (đã đủ):** Tuần 3 đã gộp `main` (tạo / sửa / tra cứu task thật, bình luận, file Drive); CSDL đã có sẵn đủ cột cho vòng đời task (`submitted_at`, `approved_at`, `dev_hours`, `ba_test_hours`, `lead_wait_hours`…), bảng `transitions` (12 bước), `status_log`, hàm `work_hours` / `add_work_days`.
@@ -150,4 +150,33 @@ Bật Supabase Realtime cho bảng `tasks` (Realtime tự áp RLS: ai không xem
 
 ## 9. Kết quả
 
-(Cập nhật khi làm xong.)
+### 9.1 Đã bàn giao
+
+| Phần | Nội dung |
+|---|---|
+| CSDL – migration `20261221000013_workflow.sql` | `task_transition` (12 bước, kiểm tra vai trò / người / phiên bản, bắt buộc lý do, DEV khi duyệt, RPT + đường dẫn khi xong, gửi lại phải có sửa / bình luận, task con chặn xác nhận, cộng giờ 3 chặng, hạn SLA khi để trống), `task_transition_bulk` (≤ 100, task lỗi báo riêng), `task_actions`, `board_tasks`, `my_work`, `task_search` thêm lọc `threshold` + nhãn cảnh báo, `task_detail` thêm nút / đang chờ ai / giờ ở bước / cảnh báo; bình luận loại `NOTE`; Realtime trên bảng `tasks` |
+| CSDL – migration `20261221000014_workflow_speed.sql` | Tách phần tính giờ thành `_wh(...)` thuần + `_work_ctx()`: danh sách nhiều task chỉ đọc khung giờ / ngày lễ 1 lần; Board tính nút cả bảng 1 lần. `work_hours` giữ nguyên kết quả (so 3.000 cặp thời điểm ngẫu nhiên với bản cũ: khớp hết) |
+| Web | `api/workflow.ts`, `stores/workflow.ts`, hộp thoại chuyển bước dùng chung; Chi tiết task có nút thật, "đang chờ ai làm gì", giờ ở bước hiện tại, lý do trả về / chưa OK, số lần bị trả về; Hàng chờ Team Lead (2 tab, xác nhận hàng loạt); Board 9 cột kéo thả (chỉ thả được cột hợp lệ, hỏi lại khi vượt WIP 8, nhóm theo DEV / BA test / đơn vị); Việc của tôi (thẻ đếm theo vai trò, việc đang chờ mình, hoạt động gần đây); lọc nhanh "Vượt ngưỡng", "Tôi cần fix"; số đếm trên menu; Realtime tự làm mới; chuông ghi "có ở Tuần 5" |
+| Script | `loadtest_measure.sql` thêm Board / Việc của tôi / Hàng chờ / Vượt ngưỡng; `loadtest_measure_transition.sql` (đo chuyển trạng thái, tự hoàn tác); `loadtest_reset.sql` xóa thêm task tiêu đề `[THỬ]…` |
+
+### 9.2 Test
+
+| Loại | Kết quả |
+|---|---|
+| SQL | Tuần 1: 33/33 · Tuần 3: 15/15 · Tuần 4: 14/14 (chạy cả khi có 5.000 task test trong CSDL) |
+| Vitest | 66/66 (thêm `tests/tuan4.test.ts`); `vue-tsc` và build đạt |
+| Tốc độ (5.000 task, quyền Team Lead) | Board 1.064 → **77 ms** · Việc của tôi 529 → **44 ms** · Vượt ngưỡng 286 → **28 ms** · Hàng chờ **5 ms** · chuyển trạng thái trung bình **9 ms** (mục tiêu 500 / 300 ms) |
+| Thử tay (19/12) | Đủ 12 bước trên giao diện bằng Team Lead, BA, DEV 1: gửi duyệt, duyệt (hạn tự tính theo ưu tiên), không duyệt (bắt buộc lý do), gửi lại khi chưa bổ sung bị chặn, thực hiện, đã xong (bắt buộc RPT + đường dẫn, lần sau điền sẵn), kiểm tra chưa OK, nhận fix, kiểm tra OK, xác nhận hoàn thành, Team Lead trả về DEV, xác nhận hàng loạt 2 task. Realtime: tab thứ hai tự cập nhật Board. Điện thoại 375 px và chế độ tối hiển thị đúng |
+| Lỗi tìm ra khi thử tay, đã sửa | Lý do "Kiểm tra chưa OK" không hiện; nút chính sai khi nút trả về đứng đầu; lịch sử in mã `LEAD_RETURN` |
+
+### 9.3 Chưa làm / lưu ý
+
+- Kéo thả trên Board chưa thử bằng tay (công cụ tự động không giả lập được thao tác kéo); logic thả dùng chung với nút đã thử.
+- Giờ làm việc chưa trừ ngày lễ vì bảng ngày lễ còn trống – bạn nhập ở Cài đặt trước go-live.
+- Các tab cùng một trình duyệt dùng chung phiên đăng nhập; thử nhiều vai trò cùng lúc cần 2 trình duyệt (hoặc cửa sổ ẩn danh).
+- BA 1 đang được bật quyền tự duyệt (thấy nút "Tự duyệt & giao DEV").
+
+### 9.4 Dữ liệu
+
+- Đã nạp 5.000 task test để đo, rồi xóa bằng `loadtest_reset.sql` cùng 2 task thử DTP-5034, DTP-5035. CSDL còn đúng DTP-0001 "test phiếu" (Nháp, giữ đến go-live).
+
