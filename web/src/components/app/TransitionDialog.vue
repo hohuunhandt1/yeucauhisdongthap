@@ -165,7 +165,7 @@ async function submit() {
         ></textarea>
       </label>
       <div v-if="withFiles">
-        <span class="field-label">Ảnh / file kết quả test (không bắt buộc)</span>
+        <span class="field-label">{{ action.to === 'NEED_INFO' ? 'Ảnh / file minh họa' : 'Ảnh / file kết quả test' }} (không bắt buộc)</span>
         <label
           v-if="canAttach"
           class="flex cursor-pointer items-center gap-3 rounded-lg border-2 border-dashed px-3 py-3 text-[13px] transition"

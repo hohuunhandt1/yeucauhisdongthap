@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { actionOf, stepFields } from '@/lib/workflow'
-import { cleanInput } from '@/api/workflow'
+import { allowsFiles, cleanInput } from '@/api/workflow'
 import { needsDialog } from '@/stores/workflow'
 import { filtersFromQuery } from '@/lib/task-query'
 import { TRANSITIONS } from '@/lib/domain'
@@ -39,6 +39,14 @@ describe('Nút theo danh mục 12 bước', () => {
     expect(needsDialog(actionOf('READY_TEST', 'TEST_OK')!)).toBe(true)
     expect(needsDialog(actionOf('TEST_OK', 'TEST_FAIL')!)).toBe(true)
     expect(actionOf('READY_TEST', 'TEST_OK')!.require_comment).toBe(false)
+  })
+  it('mọi bước từ chối / trả về đều đính kèm được ảnh, file; bước thường thì không', () => {
+    for (const [from, to] of [['PENDING_APPROVAL', 'NEED_INFO'], ['READY_TEST', 'TEST_FAIL'], ['TEST_OK', 'TEST_FAIL']] as const) {
+      expect(allowsFiles(actionOf(from, to)!)).toBe(true)
+    }
+    expect(allowsFiles(actionOf('READY_TEST', 'TEST_OK')!)).toBe(true)
+    expect(allowsFiles(actionOf('PENDING_APPROVAL', 'TODO')!)).toBe(false)
+    expect(allowsFiles(actionOf('TODO', 'IN_PROGRESS')!)).toBe(false)
   })
 })
 

@@ -122,8 +122,9 @@ export const transitionBulk = (items: { id: string; version?: number }[], to: St
 export const boardTasks = (q: Record<string, unknown> = {}) => rpc<BoardResult>('board_tasks', { q })
 export const myWork = () => rpc<MyWork>('my_work', {})
 
-/** Bước có thể đính kèm ảnh / file kết quả test (không bắt buộc): Kiểm tra OK, Kiểm tra chưa OK, Team Lead trả về DEV. */
-export const allowsFiles = (a: Pick<ActionBtn, 'to'>) => a.to === 'TEST_OK' || a.to === 'TEST_FAIL'
+/** Bước có thể đính kèm ảnh / file (không bắt buộc): Kiểm tra OK và mọi bước từ chối / trả về (bắt buộc lý do):
+ *  Team Lead không duyệt, Kiểm tra chưa OK, Team Lead trả về DEV. */
+export const allowsFiles = (a: Pick<ActionBtn, 'to' | 'require_comment'>) => a.require_comment || a.to === 'TEST_OK'
 
 /** Gắn các file vừa tải lên vào ghi chú của bước vừa chuyển (để hiện cạnh lý do / ghi chú). */
 export const linkAttachments = (taskId: string, ids: number[]) => rpc<number>('attachment_link', { p_task: taskId, p_ids: ids })
