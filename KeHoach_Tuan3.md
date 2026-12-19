@@ -202,12 +202,19 @@ Thử trên trình duyệt bằng tài khoản Team Lead (bản chạy trên má
 
 Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đang dùng; dòng lịch sử dính chữ; chọn tên @ xong mất con trỏ nên Ctrl+Enter không gửi; nút xóa bình luận ẩn hẳn (điện thoại không bấm được); Ctrl+K gõ số trơn không ra task.
 
-### 9.2 Chưa thử được, chờ bạn
+### 9.2 Google Drive (đã kết nối 19/12/2026)
 
-- **Đính kèm file**: cần bạn thêm Client ID / Client Secret vào Supabase, thêm địa chỉ chuyển hướng vào Google OAuth và bấm "Kết nối Google Drive" bằng `hohuunhandt1@gmail.com` (mục 4). Sau đó thử: tải ảnh (nén WebP), PDF, file quá 10 MB, xem / tải về / gỡ file, dán ảnh Ctrl+V.
+- Thiết lập: thêm địa chỉ chuyển hướng `.../functions/v1/drive-files` vào OAuth client; lưu `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` trong Supabase Secrets; **bật Google Drive API** cho dự án `yeucauhisdongthap` (thiếu bước này thì cấp quyền xong vẫn báo "Không tạo được thư mục"); kết nối bằng `hohuunhandt1@gmail.com`.
+- Thử trên task nháp DTP-5017 (đã xóa sau khi thử): ảnh PNG 339 KB tự nén thành WebP 198 KB, 1.600×1.067 px; file TXT tải lên; xem và tải về đúng nội dung, đúng dung lượng; ảnh xem trước hiện; gỡ file (ghi lịch sử `_detach`); máy chủ chặn file 11 MB ("File quá lớn") và file .exe.
+- Sửa thêm: lỗi tạo thư mục Drive giờ đưa về Cài đặt kèm lý do thay vì hiện chữ thô.
+- Lưu ý: trên Drive có 2 thư mục cùng tên "QuanLyTask_DTP - File dinh kem" (1 của bản Apps Script cũ, 1 của web mới; web chỉ thấy thư mục nó tạo). Có thể đổi tên thư mục mới trên Drive cho dễ phân biệt, web vẫn nhận theo mã thư mục.
+- Chưa thử: dán ảnh Ctrl+V và kéo thả (công cụ thử không làm được, cần bạn thử tay).
+
+### 9.3 Chưa thử được, chờ bạn
+
 - **Đăng nhập bằng BA / DEV**: kiểm tra BA không thấy nháp của người khác, DEV chỉ tạo được Bug.
 
-### 9.3 Ghi chú
+### 9.4 Ghi chú
 
-- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015 và DTP-5016. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
+- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015 , DTP-5016, DTP-5017. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
 - Board, Hàng chờ, Trang chủ, Báo cáo vẫn là dữ liệu mẫu (có dòng nhắc "Dữ liệu mẫu"), chuyển sang dữ liệu thật ở Tuần 4–5.
