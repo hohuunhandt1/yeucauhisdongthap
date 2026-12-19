@@ -4,8 +4,8 @@
 @import '@fontsource/be-vietnam-pro/600.css';
 @import '@fontsource/be-vietnam-pro/700.css';
 
-/* Chế độ tối bật bằng class .dark trên <html> */
-@custom-variant dark (&:where(.dark, .dark *));
+/* Chế độ tối bật bằng class .dark trên <html>; vùng .light-scope (trang đăng nhập) luôn sáng */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.light-scope, .light-scope *)));
 
 /*
  * Bộ thiết kế – tông xanh nước biển theo logo VNPT.
@@ -79,6 +79,17 @@
   --st-TEST_FAIL-fg: #fca5a5;
   --st-TEST_OK-fg: #86efac;
   --st-DONE-fg: #6ee7b7;
+}
+
+/* Trang đăng nhập / kích hoạt / đặt lại mật khẩu: luôn tông sáng, đồng nhất với nền xanh */
+.light-scope {
+  --canvas: #f4f7fa;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --line: #e2e8f0;
+  --ink: #1e293b;
+  --muted: #64748b;
+  color-scheme: light;
 }
 
 @layer base {
