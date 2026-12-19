@@ -15,7 +15,7 @@ const ALLOWED_ORIGINS = [
   /^http:\/\/localhost:5173$/,
 ]
 const SITE_URL = 'https://yeucauhisdongthap.pages.dev'
-const FOLDER_NAME = 'QuanLyTask_DTP - File dinh kem'
+const FOLDER_NAME = 'YeuCauHIS_DongThap - File dinh kem (web)'
 const SCOPES = 'openid email https://www.googleapis.com/auth/drive.file'
 const MIME_OK = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain',

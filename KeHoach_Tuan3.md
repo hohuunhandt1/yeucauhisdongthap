@@ -75,7 +75,7 @@ Với phương án B, bạn **tự dán Client Secret của Google** vào Supaba
 
 **Giới hạn dung lượng mỗi file do app đặt** (`MAX_UPLOAD_MB` trong Cấu hình, Team Lead đổi được ở trang Admin): đề xuất **10 MB/file** cho cả hai phương án (bản cũ là 5 MB, chặn ở mức ~50 MB vì Drive cũng phải đi qua trình duyệt của người dùng ở mạng bệnh viện). Ảnh luôn được nén trước nên hầu như không chạm giới hạn này; giới hạn chủ yếu cho PDF, Word, Excel.
 
-Các quy tắc dưới đây áp dụng cho cả hai phương án (với B, "bucket" và "Storage" hiểu là thư mục `QuanLyTask_DTP - File dinh kem` trên Drive):
+Các quy tắc dưới đây áp dụng cho cả hai phương án (với B, "bucket" và "Storage" hiểu là thư mục `YeuCauHIS_DongThap - File dinh kem (web)` trên Drive):
 
 - Bucket **riêng tư** `attachments`, đường dẫn `DTP-0123/<uuid>-<tên file>`.
 - Chính sách Storage: **tải lên** khi xem được task và task chưa Hoàn thành (`task_perms.attach`); **xem** khi xem được task. Không ai có link công khai: web xin **link có hạn 10 phút** mỗi lần mở.
@@ -207,7 +207,7 @@ Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đ
 - Thiết lập: thêm địa chỉ chuyển hướng `.../functions/v1/drive-files` vào OAuth client; lưu `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` trong Supabase Secrets; **bật Google Drive API** cho dự án `yeucauhisdongthap` (thiếu bước này thì cấp quyền xong vẫn báo "Không tạo được thư mục"); kết nối bằng `hohuunhandt1@gmail.com`.
 - Thử trên task nháp DTP-5017 (đã xóa sau khi thử): ảnh PNG 339 KB tự nén thành WebP 198 KB, 1.600×1.067 px; file TXT tải lên; xem và tải về đúng nội dung, đúng dung lượng; ảnh xem trước hiện; gỡ file (ghi lịch sử `_detach`); máy chủ chặn file 11 MB ("File quá lớn") và file .exe.
 - Sửa thêm: lỗi tạo thư mục Drive giờ đưa về Cài đặt kèm lý do thay vì hiện chữ thô.
-- Lưu ý: trên Drive có 2 thư mục cùng tên "QuanLyTask_DTP - File dinh kem" (1 của bản Apps Script cũ, 1 của web mới; web chỉ thấy thư mục nó tạo). Có thể đổi tên thư mục mới trên Drive cho dễ phân biệt, web vẫn nhận theo mã thư mục.
+- Thư mục của web trên Drive đã đổi tên thành "YeuCauHIS_DongThap - File dinh kem (web)" (19/12) để không trùng với thư mục "QuanLyTask_DTP - File dinh kem" của bản Apps Script cũ; web nhận thư mục theo mã nên đổi tên không ảnh hưởng.
 - Chưa thử: dán ảnh Ctrl+V và kéo thả (công cụ thử không làm được, cần bạn thử tay).
 
 ### 9.3 Chưa thử được, chờ bạn
@@ -216,5 +216,5 @@ Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đ
 
 ### 9.4 Ghi chú
 
-- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015, DTP-5016 và DTP-5017. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
+- Dữ liệu test đã xóa 19/12/2026 bằng `loadtest_reset.sql` (5.000 task LOADTEST, 9 tài khoản thử, các nháp thử đã xóa mềm DTP-5016..5018). CSDL còn 0 task, task thật đầu tiên sẽ là DTP-0001. File thử trên Drive (DTP-5017, DTP-5018) vẫn còn trong thư mục, xóa tay nếu muốn.
 - Board, Hàng chờ, Trang chủ, Báo cáo vẫn là dữ liệu mẫu (có dòng nhắc "Dữ liệu mẫu"), chuyển sang dữ liệu thật ở Tuần 4–5.
