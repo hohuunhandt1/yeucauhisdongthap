@@ -1,6 +1,6 @@
 # Kế hoạch chi tiết Tuần 3: task thật (tạo, sửa, tra cứu, chi tiết, đính kèm, bình luận)
 
-**Trạng thái:** chờ duyệt (soạn 19/12/2026).
+**Trạng thái:** **đã duyệt 19/12/2026**, đồng ý cả 6 đề xuất mục 5; file đính kèm lưu trên **Google Drive** của `hohuunhandt1@gmail.com` (phương án B), giới hạn 10 MB/file. Đang làm trên nhánh `tuan3-task`.
 
 **Căn cứ:** `KeHoach_NangCap_Web_Supabase.md` mục 3 (ánh xạ `TaskService.gs`), 4 (CSDL, file đính kèm), 5 (hiệu năng), 7.1 (dữ liệu test), 9 (lộ trình Tuần 3); bản cũ `src/TaskService.gs`, `src/WorkflowService.gs` (phần bình luận), `src/LoadTest.gs`.
 **Điều kiện bắt đầu (đã đủ):** CSDL Tuần 1 (bảng `tasks`, `comments`, `history`, `attachments`, `filters`, RLS chỉ đọc, index tìm kiếm) đã chạy; đăng nhập thật Tuần 2 đã gộp `main`; giao diện Danh sách / Form / Chi tiết đã có ở bản mẫu (đang chạy dữ liệu giả).
