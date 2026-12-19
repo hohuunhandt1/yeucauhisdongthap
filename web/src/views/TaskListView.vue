@@ -75,8 +75,10 @@ const show = (c: Col) => cols.value.includes(c)
 
 /* ---------- Bộ lọc đã lưu ---------- */
 const saved = useQuery({ queryKey: ['filters'], queryFn: listFilters, staleTime: 60_000 })
-const currentKey = computed(() => JSON.stringify(savedQueryOf(filters.value)))
-const activeSaved = computed(() => saved.data.value?.find((s) => JSON.stringify(s.json_query) === currentKey.value)?.id ?? null)
+// So khớp không phụ thuộc thứ tự khóa (CSDL lưu jsonb theo thứ tự riêng).
+const keyOf = (q: Record<string, string>) => JSON.stringify(Object.entries(q).sort(([a], [b]) => a.localeCompare(b)))
+const currentKey = computed(() => keyOf(savedQueryOf(filters.value)))
+const activeSaved = computed(() => saved.data.value?.find((s) => keyOf(s.json_query) === currentKey.value)?.id ?? null)
 function applySaved(s: SavedFilter) {
   if (activeSaved.value === s.id) return clearAll()
   const keep = typeof route.query.task === 'string' ? { task: route.query.task } : {}

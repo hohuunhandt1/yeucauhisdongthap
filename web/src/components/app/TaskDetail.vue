@@ -72,6 +72,11 @@ const mention = computed(() => mentionQuery(draft.value))
 const mentionList = computed(() =>
   mention.value === null ? [] : canMention.value.filter((p) => normalize(p.name || p.email).includes(normalize(mention.value!.trim()))).slice(0, 6),
 )
+const box = ref<HTMLTextAreaElement | null>(null)
+function pickMention(n: string) {
+  draft.value = applyMention(draft.value, n)
+  box.value?.focus()
+}
 const sendM = useMutation({
   mutationFn: () => addComment(id.value, draft.value.trim(), extractMentions(draft.value, canMention.value.map((p) => ({ id: p.id, name: p.name || p.email })))),
   onSuccess: () => {
@@ -291,7 +296,7 @@ const waitingFor = {
                 <div class="flex items-baseline gap-2 text-[13px]">
                   <b>{{ name(c.author) }}</b><span class="text-xs text-muted" :title="fmtDateTime(c.created_at)">{{ timeAgo(c.created_at) }}</span>
                   <span v-if="c.kind === 'RETURN'" class="rounded bg-red-100 px-1.5 text-[11px] font-medium text-red-800 dark:bg-red-950 dark:text-red-300">Trả về</span>
-                  <button v-if="c.can_remove" class="ml-auto hidden text-xs text-muted group-hover:inline hover:text-red-600" @click="delComment(c.id)">Xóa</button>
+                  <button v-if="c.can_remove" class="ml-auto text-xs text-muted opacity-60 group-hover:opacity-100 hover:text-red-600 focus:opacity-100" @click="delComment(c.id)">Xóa</button>
                 </div>
                 <p class="mt-1 leading-relaxed break-words whitespace-pre-line" v-html="commentHtml(c.body, c.mentions)"></p>
               </div>
@@ -301,9 +306,9 @@ const waitingFor = {
           <div v-if="perms?.comment" class="relative mt-5 flex gap-3">
             <UserAvatar :id="auth.profile?.id" size="md" />
             <div class="flex-1">
-              <textarea v-model="draft" rows="3" maxlength="5000" class="input" placeholder="Viết bình luận… gõ @ để nhắc tên" @keydown.ctrl.enter="send" @keydown.meta.enter="send"></textarea>
+              <textarea ref="box" v-model="draft" rows="3" maxlength="5000" class="input" placeholder="Viết bình luận… gõ @ để nhắc tên" @keydown.ctrl.enter="send" @keydown.meta.enter="send"></textarea>
               <div v-if="mentionList.length" class="card absolute z-10 mt-1 w-64 p-1 shadow-lg">
-                <button v-for="p in mentionList" :key="p.id" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-surface-2" @click="draft = applyMention(draft, p.name || p.email)">
+                <button v-for="p in mentionList" :key="p.id" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-surface-2" @mousedown.prevent @click="pickMention(p.name || p.email)">
                   <UserAvatar :id="p.id" size="xs" with-name /><span class="ml-auto text-[11px] text-muted">{{ p.role === 'LEAD' ? 'Lead' : p.role }}</span>
                 </button>
               </div>
@@ -381,10 +386,10 @@ const waitingFor = {
             <h4 class="mb-2 text-xs font-semibold text-muted uppercase">Sửa thông tin, file</h4>
             <ul class="space-y-2">
               <li v-for="h in data.history" :key="h.id" class="text-[13px]">
-                <b>{{ name(h.by) }}</b>
-                <template v-if="histText(h)"> {{ histText(h) }}</template>
-                <template v-else-if="longField(h.field)"> sửa <b>{{ FIELD[h.field] }}</b></template>
-                <template v-else> đổi <b>{{ FIELD[h.field] ?? h.field }}</b>: <s class="text-muted">{{ histVal(h, h.old_value) }}</s> → {{ histVal(h, h.new_value) }}</template>
+                <b>{{ name(h.by) }}</b>{{ ' ' }}
+                <template v-if="histText(h)">{{ histText(h) }}</template>
+                <template v-else-if="longField(h.field)">sửa <b>{{ FIELD[h.field] }}</b></template>
+                <template v-else>đổi <b>{{ FIELD[h.field] ?? h.field }}</b>: <s class="text-muted">{{ histVal(h, h.old_value) }}</s> → {{ histVal(h, h.new_value) }}</template>
                 <span class="text-xs text-muted"> · {{ fmtDateTime(h.at) }}</span>
               </li>
             </ul>

@@ -176,3 +176,38 @@ Nếu chọn Supabase Storage thì không cần bạn tạo khóa hay mật kh�
 | Ảnh chụp có thông tin bệnh nhân | Giữ dòng nhắc che thông tin; Team Lead xóa được mọi file |
 | Dữ liệu test lẫn với dữ liệu thật trước go-live | Mọi dòng test gắn `LOADTEST` và nhãn "Dữ liệu test"; script xóa in số dòng còn lại; chạy xóa là điều kiện go-live |
 | Mạng bệnh viện chặn tải file lên `*.supabase.co` | Thử tải file từ máy ở bệnh viện trong tuần; nếu bị chặn, báo để tính phương án (ví dụ qua tên miền riêng) |
+
+## 9. Kết quả (cập nhật 19/12/2026)
+
+### 9.1 Đã xong, đã kiểm tra
+
+| Phần | Kết quả |
+|---|---|
+| CSDL (migration `20261220000012_task_crud.sql`) | Đã chạy trên production. Test SQL `tuan3_test.sql`: **15/15 đạt** |
+| Edge Function `drive-files` | Đã triển khai. Gọi khi chưa đăng nhập bị chặn; link quay về sai bị chặn |
+| Dữ liệu test 5.000 task | Đã nạp (task gắn nhãn "Dữ liệu test"); xóa bằng `loadtest_reset.sql` trước khi chạy chính thức |
+| Tốc độ (Team Lead, 5.000 task) | Trang 1: 21 ms · lọc trạng thái + đơn vị: 2 ms · tìm "phieu in": 31 ms · tìm mã: 38 ms · trang 50: 41 ms · chi tiết: 4 ms. Đều dưới mục tiêu 500 ms |
+| Test web (Vitest) | **59/59 đạt** (thêm `tests/tuan3.test.ts`: bộ lọc ↔ URL, kiểm tra file, thu nhỏ ảnh, nhắc tên @, đổi lỗi sang tiếng Việt) |
+
+Thử trên trình duyệt bằng tài khoản Team Lead (bản chạy trên máy):
+
+- Danh sách: 4.971 task (Team Lead không thấy 29 nháp của người khác, đúng quy tắc); lọc nhanh "Đang mở" 471; tìm "phieu in" 175; BVĐK Tỉnh + Hoàn thành 228 task, 5 trang; bộ lọc nằm trên URL; lưu / áp dụng / xóa bộ lọc đã lưu.
+- Chi tiết: thông tin, giờ theo bước, lịch sử chuyển trạng thái và sửa thông tin hiện đúng tên người.
+- Bình luận: gợi ý @ chỉ gồm người xem được task (tài khoản thử tải đã khóa không hiện); gửi bằng Ctrl+Enter; tên được nhắc tô màu; xóa bình luận.
+- Tạo task: báo đủ 4 lỗi khi để trống; tìm đơn vị bằng bí danh "TTYT TNG"; lưu ra DTP-5016 (Nháp).
+- Sửa: đổi ưu tiên ghi lịch sử "Trung bình → Cao"; rời trang khi chưa lưu thì hỏi lại; giả lập người khác sửa cùng lúc → báo xung đột, nút "Tải bản mới nhất" tải đúng bản mới.
+- Xóa nháp DTP-5016: có hỏi lại, xóa xong đóng ngăn chi tiết.
+- Ctrl+K: đứng ở Board gõ "467" mở DTP-0467 thật.
+- Cài đặt → Lưu file: hiện "Chưa kết nối" và nút "Kết nối Google Drive".
+
+Lỗi tìm ra khi thử và đã sửa: bộ lọc đã lưu không sáng khi đang dùng; dòng lịch sử dính chữ; chọn tên @ xong mất con trỏ nên Ctrl+Enter không gửi; nút xóa bình luận ẩn hẳn (điện thoại không bấm được); Ctrl+K gõ số trơn không ra task.
+
+### 9.2 Chưa thử được, chờ bạn
+
+- **Đính kèm file**: cần bạn thêm Client ID / Client Secret vào Supabase, thêm địa chỉ chuyển hướng vào Google OAuth và bấm "Kết nối Google Drive" bằng `hohuunhandt1@gmail.com` (mục 4). Sau đó thử: tải ảnh (nén WebP), PDF, file quá 10 MB, xem / tải về / gỡ file, dán ảnh Ctrl+V.
+- **Đăng nhập bằng BA / DEV**: kiểm tra BA không thấy nháp của người khác, DEV chỉ tạo được Bug.
+
+### 9.3 Ghi chú
+
+- Số task: các lần chạy test SQL đã dùng mất số DTP-0001 đến DTP-0015 và DTP-5016. `loadtest_reset.sql` đặt lại bộ đếm về số lớn nhất còn lại trước khi chạy chính thức.
+- Board, Hàng chờ, Trang chủ, Báo cáo vẫn là dữ liệu mẫu (có dòng nhắc "Dữ liệu mẫu"), chuyển sang dữ liệu thật ở Tuần 4–5.

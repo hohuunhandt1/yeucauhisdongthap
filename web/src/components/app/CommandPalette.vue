@@ -34,7 +34,8 @@ function runSearch() {
   timer = setTimeout(async () => {
     searching.value = true
     try {
-      const text = q.value.trim()
+      // Gõ số trơn (467) thì hiểu là mã task DTP-0467.
+      const text = /^\d{1,6}$/.test(q.value.trim()) ? `DTP-${q.value.trim()}` : q.value.trim()
       const r = await searchTasks({ ...(text ? { text } : {}), sort: 'updated_desc', page_size: text ? 8 : 5 })
       if (my === ticket) found.value = r.items
     } catch {
