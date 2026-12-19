@@ -208,18 +208,27 @@ begin
   if (select name from public.profiles where id = u_ba2) = 'BA 2' then passed := passed + 1;
   else fails := fails || 'BA sửa được hồ sơ người khác'; end if;
 
-  -- Chỉ Team Lead sửa danh mục
+  -- Chỉ Team Lead sửa danh mục. Từ Tuần 5 (0018) không ai ghi thẳng vào bảng danh mục (bị từ chối 42501);
+  -- Team Lead sửa qua hàm admin_* (có kiểm tra + nhật ký), người khác gọi hàm bị FORBIDDEN.
   total := total + 1;
   perform set_config('request.jwt.claims', json_build_object('sub', u_dev1, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  update public.units set short_name = 'đổi lén' where code = 'BVDKT';
+  begin
+    update public.units set short_name = 'đổi lén' where code = 'BVDKT';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.admin_save_holidays('[{"date":"2030-01-02","name":"DEV thêm lén"}]'::jsonb);
+  exception when others then null;
+  end;
   execute 'reset role';
   perform set_config('request.jwt.claims', json_build_object('sub', u_lead, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  insert into public.holidays (date, name) values ('2030-01-01', 'Lead thêm được');
+  perform public.admin_save_holidays('[{"date":"2030-01-01","name":"Lead thêm được"}]'::jsonb);
   execute 'reset role';
   if (select short_name from public.units where code = 'BVDKT') = 'BVĐK Tỉnh'
      and exists (select 1 from public.holidays where date = '2030-01-01')
+     and not exists (select 1 from public.holidays where date = '2030-01-02')
   then passed := passed + 1; else fails := fails || 'Chỉ Team Lead sửa được danh mục'; end if;
 
   -- Người chưa đăng nhập (anon) không đọc được bảng nào

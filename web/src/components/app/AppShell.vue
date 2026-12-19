@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import {
   DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator,
-  DropdownMenuTrigger, PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger,
+  DropdownMenuTrigger,
 } from 'reka-ui'
-import { Bell, ChevronsLeft, LogOut, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
+import { ChevronsLeft, LogOut, MessageSquarePlus, Menu, Moon, Plus, Search, Settings, Sun, UserRound, X } from 'lucide-vue-next'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
@@ -13,6 +13,9 @@ import UiToaster from '@/components/ui/UiToaster.vue'
 import TaskDetail from './TaskDetail.vue'
 import CommandPalette from './CommandPalette.vue'
 import TransitionDialog from './TransitionDialog.vue'
+import NotificationBell from './NotificationBell.vue'
+import FeedbackDialog from './FeedbackDialog.vue'
+import { loadUnits } from '@/api/admin'
 import { useQuery } from '@tanstack/vue-query'
 import { myWork } from '@/api/workflow'
 import { useWorkflow } from '@/stores/workflow'
@@ -101,6 +104,9 @@ function onKey(e: KeyboardEvent) {
   }
 }
 onMounted(() => window.addEventListener('keydown', onKey))
+/** Đơn vị lấy từ CSDL (Team Lead thêm / sửa ở Cài đặt → Đơn vị). Lỗi thì dùng danh sách có sẵn. */
+onMounted(() => { loadUnits().catch(() => {}) })
+const feedback = ref(false)
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
@@ -142,6 +148,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span v-if="badge(n.to) && (!collapsed || mobileNav)" class="rounded-full bg-brand-500 px-1.5 text-[11px] leading-[18px] font-semibold text-white tabular-nums">{{ badge(n.to) }}</span>
         </RouterLink>
       </nav>
+      <button
+        class="mx-3 mb-1 flex h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] font-medium text-brand-200 hover:bg-white/6 hover:text-white"
+        :title="collapsed ? 'Góp ý / báo lỗi' : undefined"
+        @click="feedback = true"
+      >
+        <MessageSquarePlus class="size-[18px] shrink-0" /><span v-if="!collapsed || mobileNav" class="flex-1 truncate text-left">Góp ý / báo lỗi</span>
+      </button>
       <!-- Tài khoản đang đăng nhập: luôn thấy mình đang là Team Lead / BA / DEV -->
       <div class="mx-3 border-t border-white/10"></div>
       <RouterLink
@@ -163,6 +176,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <button class="mx-3 mb-3 hidden h-9 items-center gap-3 rounded-lg px-2.5 text-[13px] text-brand-300 hover:bg-white/6 lg:flex" @click="collapsed = !collapsed">
         <ChevronsLeft class="size-[18px] transition-transform" :class="collapsed && 'rotate-180'" /><span v-if="!collapsed">Thu gọn</span>
       </button>
+      <FeedbackDialog v-model:open="feedback" />
     </aside>
 
     <div class="flex min-w-0 flex-1 flex-col">
@@ -180,17 +194,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="ml-auto flex items-center gap-1 sm:gap-2">
           <UiButton variant="ghost" size="icon" :title="isDark ? 'Giao diện sáng' : 'Giao diện tối'" @click="toggleTheme"><Sun v-if="isDark" /><Moon v-else /></UiButton>
 
-          <PopoverRoot>
-            <PopoverTrigger class="relative inline-flex size-9 items-center justify-center rounded-lg hover:bg-surface-2" aria-label="Thông báo">
-              <Bell class="size-[18px]" />
-            </PopoverTrigger>
-            <PopoverPortal>
-              <PopoverContent align="end" :side-offset="8" class="card z-50 w-[min(380px,calc(100vw-1rem))] shadow-xl">
-                <div class="border-b border-line px-4 py-2.5"><b>Thông báo</b></div>
-                <p class="px-4 py-8 text-center text-[13px] text-muted">Chưa có thông báo.<br />Thông báo khi task được giao, bị trả lại, được nhắc tên… có ở Tuần 5.</p>
-              </PopoverContent>
-            </PopoverPortal>
-          </PopoverRoot>
+          <NotificationBell />
 
           <DropdownMenuRoot>
             <DropdownMenuTrigger class="rounded-full" aria-label="Tài khoản"><UserAvatar :name="auth.profile?.name || auth.profile?.email" size="md" /></DropdownMenuTrigger>

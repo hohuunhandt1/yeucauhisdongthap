@@ -1,0 +1,60 @@
+# Sao lưu CSDL Supabase mỗi đêm (23h giờ Việt Nam) thành artifact RIÊNG TƯ của repo, giữ 30 ngày (≈ 30 bản, BACKUP_KEEP).
+# Bản sao lưu được mã hóa AES-256 bằng mật khẩu BACKUP_PASSPHRASE trước khi rời máy chạy; không ai tải về mở được nếu không có mật khẩu.
+# Cần 2 GitHub secret do Team Lead tự nhập (Settings → Secrets and variables → Actions):
+#   BACKUP_DB_URL      chuỗi kết nối Session pooler (Supabase → Connect), đã điền mật khẩu CSDL
+#   BACKUP_PASSPHRASE  mật khẩu mã hóa bản sao lưu – CẤT KỸ, mất là không mở được bản sao lưu
+# Khôi phục: xem HuongDan_SaoLuu_KhoiPhuc.md.
+name: Backup
+
+on:
+  schedule:
+    - cron: '0 16 * * *' # 23:00 giờ Việt Nam
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DB_URL: ${{ secrets.BACKUP_DB_URL }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Kiểm tra secret
+        run: |
+          if [ -z "$DB_URL" ] || [ -z "$PASSPHRASE" ]; then
+            echo "::error::Chưa có secret BACKUP_DB_URL / BACKUP_PASSPHRASE – Team Lead thêm trong Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+
+      - name: Cài pg_dump 17
+        run: |
+          sudo apt-get install -y -qq postgresql-common > /dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
+          sudo apt-get install -y -qq postgresql-client-17 > /dev/null
+          /usr/lib/postgresql/17/bin/pg_dump --version
+
+      - name: Sao lưu và mã hóa
+        run: |
+          set -euo pipefail
+          STAMP=$(TZ=Asia/Ho_Chi_Minh date +%Y-%m-%d_%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          mkdir -p out
+          # Dữ liệu app (public), tài khoản đăng nhập (auth) và lịch sử migration; định dạng custom (nén, khôi phục chọn lọc được).
+          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" -Fc --no-owner --no-privileges \
+            -n public -n auth -n supabase_migrations -f db.dump
+          /usr/lib/postgresql/17/bin/pg_restore -l db.dump > /dev/null   # bản dump đọc được
+          echo "$PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 -o "out/his-dongthap_$STAMP.dump.gpg" db.dump
+          rm -f db.dump
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup_${{ env.STAMP }}
+          path: out/*.gpg
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error

@@ -23,6 +23,7 @@ import { createFilter, listFilters, removeFilter, searchTasks, updateFilter, typ
 import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
 import { usePeople } from '@/stores/people'
+import { download, taskSheet, type ExportTask } from '@/lib/excel'
 
 const PAGE_SIZE = 50
 const store = useUi() // thông báo nổi (toast)
@@ -73,6 +74,26 @@ type Col = (typeof COLS)[number][0]
 const cols = ref<Col[]>(JSON.parse(localStorage.getItem('list.cols.v2') || 'null') ?? ['status', 'type', 'unit', 'priority', 'assignee', 'due', 'updated'])
 watch(cols, (v) => localStorage.setItem('list.cols.v2', JSON.stringify(v)), { deep: true })
 const show = (c: Col) => cols.value.includes(c)
+
+/* ---------- Xuất Excel: đúng bộ lọc đang xem (mọi trang, tối đa 20.000 dòng), các cột đang hiện + nội dung, giờ từng chặng ---------- */
+const exporting = ref(false)
+async function exportExcel() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    await people.load()
+    const res = await searchTasks({ ...searchPayload(filters.value, 50), page: 1, export: true })
+    if (!res.total) return store.toast('Không có task nào để xuất.', 'info')
+    const d = new Date()
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`
+    await download([taskSheet(res.items as unknown as ExportTask[], cols.value, (id) => people.displayName(id))], `Danh sach task ${stamp}`)
+    store.toast(`Đã xuất ${res.total.toLocaleString('vi-VN')} task ra Excel.`)
+  } catch (e) {
+    store.toast((e as Error).message || 'Xuất Excel không thành công.', 'error')
+  } finally {
+    exporting.value = false
+  }
+}
 
 /* ---------- Bộ lọc đã lưu ---------- */
 const saved = useQuery({ queryKey: ['filters'], queryFn: listFilters, staleTime: 60_000 })
@@ -163,7 +184,7 @@ const opt = computed(() => ({
       <Loader2 v-if="isFetching && !isPending" class="size-4 animate-spin text-muted" />
       <div class="ml-auto flex items-center gap-2">
         <UiButton size="sm" variant="primary" @click="router.push('/tasks/moi')"><Plus />Tạo yêu cầu</UiButton>
-        <UiButton size="sm" title="Có ở Tuần 5" @click="store.toast('Xuất Excel đúng các cột đang hiện sẽ có ở Tuần 5', 'info')"><Download />Xuất Excel</UiButton>
+        <UiButton size="sm" :disabled="exporting" title="Xuất mọi task đúng bộ lọc đang xem, các cột đang hiện kèm nội dung và giờ từng bước" @click="exportExcel"><Loader2 v-if="exporting" class="animate-spin" /><Download v-else />Xuất Excel</UiButton>
         <PopoverRoot>
           <PopoverTrigger as-child><UiButton size="sm"><Columns3 />Cột</UiButton></PopoverTrigger>
           <PopoverPortal>

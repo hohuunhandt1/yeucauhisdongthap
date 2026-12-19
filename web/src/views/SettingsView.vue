@@ -1,18 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Building2, CalendarDays, Check, HardDrive, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
+import { Bell, Building2, CalendarDays, Check, FileText, Gauge, HardDrive, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
-import { NOTIFY_EVENTS, ROLE_LABELS, UNITS, type Role } from '@/lib/domain'
+import { NOTIFY_EVENTS, ROLE_LABELS, type Role } from '@/lib/domain'
 import { setTheme, themePref, type ThemePref } from '@/lib/theme'
 import { fmtDate, timeAgo } from '@/lib/format'
 import { EMAIL_RE, passwordOk, passwordRules, urlAuthError } from '@/lib/auth-rules'
 import type { AuthInfo, Member } from '@/lib/types'
 import { useUi } from '@/stores/ui'
 import { useAuth } from '@/stores/auth'
-import { supabase } from '@/lib/supabase'
+import AdminUnits from '@/components/admin/AdminUnits.vue'
+import AdminHolidays from '@/components/admin/AdminHolidays.vue'
+import AdminTemplates from '@/components/admin/AdminTemplates.vue'
+import AdminConfig from '@/components/admin/AdminConfig.vue'
+import AdminUsage from '@/components/admin/AdminUsage.vue'
+import TelegramCard from '@/components/app/TelegramCard.vue'
+import { digestTest } from '@/api/notifications'
 import { driveConnectUrl, driveDisconnect, driveStatus, type DriveStatus } from '@/api/tasks'
 
 const store = useUi() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
@@ -33,8 +39,10 @@ const TABS = computed(() => [
         { k: 'thanh-vien', label: 'Thành viên', icon: Users },
         { k: 'don-vi', label: 'Đơn vị', icon: Building2 },
         { k: 'ngay-le', label: 'Ngày lễ', icon: CalendarDays },
+        { k: 'mau-phieu', label: 'Mẫu phiếu', icon: FileText },
         { k: 'drive', label: 'Lưu file', icon: HardDrive },
         { k: 'cau-hinh', label: 'Cấu hình', icon: SlidersHorizontal },
+        { k: 'han-muc', label: 'Hạn mức & lỗi', icon: Gauge },
       ]
     : []),
 ])
@@ -70,6 +78,18 @@ async function saveNotif() {
   saving.value = false
   welcome.value = false
   store.toast(err || 'Đã lưu cài đặt thông báo', err ? 'error' : 'ok')
+}
+const digestBusy = ref(false)
+async function sendDigestTest() {
+  digestBusy.value = true
+  try {
+    const r = await digestTest()
+    store.toast(`Đã gửi email tổng hợp tới ${r.email} (${r.waiting} việc chờ, ${r.alerts} vượt ngưỡng, ${r.overdue} quá hạn)`, 'ok')
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+  } finally {
+    digestBusy.value = false
+  }
 }
 
 /* ---------- Giao diện ---------- */
@@ -213,19 +233,6 @@ async function disconnectDrive() {
   }
 }
 
-/* ---------- Mục quản trị còn là bản mẫu (Tuần 5) ---------- */
-const config = reactive({ workHours: '07:30-11:30,13:30-17:00', workDays: '1,2,3,4,5', devDays: 3, baDays: 1, sla: 'URGENT:1,HIGH:3,MEDIUM:5,LOW:10', dueSoon: 1, digest: 8, maxMb: 5, notifyThreshold: true })
-/** Ngày lễ: đọc từ bảng holidays (thêm / xóa ở trang Quản trị, Tuần 5). */
-const holidays = ref<{ date: string; name: string }[]>([])
-const holidaysLoaded = ref(false)
-watch(() => route.query.tab, async (t) => {
-  if (t !== 'ngay-le' || holidaysLoaded.value || !supabase) return
-  const { data, error } = await supabase.from('holidays').select('date, name').order('date')
-  if (error) store.toast(error.message, 'error')
-  holidays.value = data ?? []
-  holidaysLoaded.value = true
-}, { immediate: true })
-
 onMounted(async () => {
   const urlErr = urlAuthError(window.location.href)
   if (urlErr) {
@@ -288,10 +295,7 @@ watch(tab, (t) => {
                 <input v-model="notif.email" type="checkbox" class="mt-1 accent-brand-600" />
                 <span><b class="flex items-center gap-1.5"><Mail class="size-4" />Email</b><span class="text-[13px] text-muted">{{ me.email }}</span></span>
               </label>
-              <div class="flex items-start gap-3 rounded-lg border border-dashed border-line p-4 opacity-70">
-                <Send class="mt-0.5 size-4" />
-                <span><b>Telegram</b><span class="block text-[13px] text-muted">Sắp có: kết nối bot Telegram</span></span>
-              </div>
+              <TelegramCard />
             </div>
           </div>
           <div class="grid max-w-xl gap-4 sm:grid-cols-2">
@@ -309,7 +313,10 @@ watch(tab, (t) => {
               </label>
             </div>
           </div>
-          <UiButton variant="primary" :disabled="saving" @click="saveNotif">Lưu</UiButton>
+          <div class="flex flex-wrap items-center gap-3">
+            <UiButton variant="primary" :disabled="saving" @click="saveNotif">Lưu</UiButton>
+            <UiButton variant="outline" :disabled="digestBusy" title="Gửi ngay email tổng hợp việc của bạn tới email đăng nhập" @click="sendDigestTest"><Mail />{{ digestBusy ? 'Đang gửi…' : 'Gửi thử email tổng hợp cho tôi' }}</UiButton>
+          </div>
         </section>
 
         <!-- Giao diện -->
@@ -408,45 +415,11 @@ watch(tab, (t) => {
           </UiModal>
         </section>
 
-        <!-- Đơn vị (bản mẫu) -->
-        <section v-else-if="tab === 'don-vi'" class="card overflow-hidden">
-          <div class="flex items-center border-b border-line px-5 py-3.5"><h2 class="font-semibold">Đơn vị ({{ UNITS.length }})</h2><span class="ml-3 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span><UiButton size="sm" class="ml-auto" @click="store.toast('Thêm / sửa đơn vị có ở trang Quản trị (Tuần 5)', 'info')"><Plus />Thêm</UiButton></div>
-          <div class="max-h-[60vh] overflow-auto">
-            <table class="w-full text-[13px]">
-              <thead class="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th class="px-5 py-2.5 font-medium">Mã</th><th class="px-3 font-medium">Tên đầy đủ</th><th class="px-3 font-medium">Tên ngắn</th><th class="px-3 font-medium">Cách viết khác (bí danh)</th></tr></thead>
-              <tbody class="divide-y divide-line">
-                <tr v-for="u in UNITS" :key="u.code"><td class="px-5 py-2 font-mono text-xs">{{ u.code }}</td><td class="px-3">{{ u.name }}</td><td class="px-3">{{ u.short }}</td><td class="px-3 text-muted">{{ u.aliases.join('; ') || '—' }}</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- Ngày lễ (chỉ xem) -->
-        <section v-else-if="tab === 'ngay-le'" class="card p-6">
-          <h2 class="font-semibold">Ngày nghỉ lễ</h2>
-          <p class="mt-1 text-[13px] text-muted">Không tính giờ làm việc và hạn xử lý vào những ngày này. Thêm / xóa ngày lễ có ở trang Quản trị (Tuần 5).</p>
-          <ul class="mt-4 divide-y divide-line rounded-lg border border-line">
-            <li v-for="h in holidays" :key="h.date" class="flex items-center gap-4 px-4 py-2.5 text-[13px]"><span class="w-24 font-medium tabular-nums">{{ fmtDate(h.date) }}</span><span class="flex-1">{{ h.name }}</span></li>
-            <li v-if="holidaysLoaded && !holidays.length" class="px-4 py-6 text-center text-[13px] text-muted">Chưa có ngày lễ nào.</li>
-          </ul>
-        </section>
-
-        <!-- Cấu hình (bản mẫu) -->
-        <section v-else-if="tab === 'cau-hinh'" class="card space-y-5 p-6">
-          <h2 class="font-semibold">Cấu hình chung <span class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-normal text-amber-900 dark:bg-amber-950 dark:text-amber-300">Bản mẫu</span></h2>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <label><span class="field-label">Giờ hành chính</span><input v-model="config.workHours" class="input font-mono" /></label>
-            <label><span class="field-label">Ngày làm việc (1 = Thứ 2 … 7 = CN)</span><input v-model="config.workDays" class="input font-mono" /></label>
-            <label><span class="field-label">Cảnh báo DEV chưa nhận việc sau (ngày làm việc)</span><input v-model.number="config.devDays" type="number" min="1" class="input" /></label>
-            <label><span class="field-label">Cảnh báo BA chưa test sau (ngày làm việc)</span><input v-model.number="config.baDays" type="number" min="1" class="input" /></label>
-            <label><span class="field-label">Hạn theo ưu tiên (ngày làm việc)</span><input v-model="config.sla" class="input font-mono" /></label>
-            <label><span class="field-label">Nhắc "sắp đến hạn" khi còn (ngày)</span><input v-model.number="config.dueSoon" type="number" min="0" class="input" /></label>
-            <label><span class="field-label">Giờ gửi email tổng hợp</span><input v-model.number="config.digest" type="number" min="0" max="23" class="input" /></label>
-            <label><span class="field-label">Dung lượng file tối đa (MB)</span><input v-model.number="config.maxMb" type="number" min="1" class="input" /></label>
-          </div>
-          <label class="flex items-center gap-2 text-[13px]"><input v-model="config.notifyThreshold" type="checkbox" class="accent-brand-600" />Gửi email ngay khi task vượt ngưỡng (mỗi lần vượt chỉ nhắc 1 lần)</label>
-          <UiButton variant="primary" @click="store.toast('Lưu cấu hình thật có ở trang Quản trị (Tuần 5)', 'info')">Lưu cấu hình</UiButton>
-        </section>
+        <AdminUnits v-else-if="tab === 'don-vi' && lead" />
+        <AdminHolidays v-else-if="tab === 'ngay-le' && lead" :can-edit="lead" />
+        <AdminTemplates v-else-if="tab === 'mau-phieu' && lead" />
+        <AdminConfig v-else-if="tab === 'cau-hinh' && lead" />
+        <AdminUsage v-else-if="tab === 'han-muc' && lead" />
 
         <!-- Lưu file trên Google Drive -->
         <section v-else-if="tab === 'drive' && lead" class="card space-y-5 p-6">
