@@ -193,4 +193,42 @@ Sau khi đổi giờ làm việc hoặc ngày lễ, giờ chặng **đã ghi** t
 
 ## 9. Kết quả
 
-(Cập nhật khi làm xong.)
+### 9.1 Đã bàn giao
+
+| Phần | Nội dung |
+|---|---|
+| CSDL – `0016_reports` | `report_dashboard` (thẻ đếm, theo trạng thái / đơn vị / loại, xu hướng 12 tháng, task lâu nhất), `report_time` (bảng DEV, BA, Team Lead tính bằng giờ làm việc, lọc tháng / đơn vị / loại, cách tính giống `ReportService.timeReport` bản cũ) |
+| CSDL – `0017_notify` | Sự kiện chuyển bước / bình luận / giao việc → chuông trong app (`notifications`) + hàng đợi email / Telegram theo cài đặt từng người; `my_notifications`, đánh dấu đã đọc; task chuyển từ dữ liệu cũ (`legacy_ref`) không phát thông báo |
+| CSDL – `0018_admin` | Đơn vị, ngày lễ, mẫu phiếu, cấu hình chỉ sửa qua hàm `admin_*` (kiểm tra dữ liệu, ghi nhật ký; ghi thẳng vào bảng bị từ chối); hạn mức; góp ý + Team Lead trả lời có thông báo; ghi lỗi web lên `app_logs` (tối đa 30 / giờ / người) |
+| CSDL – `0019_jobs` | `pg_cron` + `pg_net`: gửi tin mỗi phút (chỉ gọi khi có tin chờ), mỗi giờ nhắc vượt ngưỡng / sắp hạn / quá hạn (giờ làm việc, mỗi mốc 1 lần – bảng `alert_sent`), email tổng hợp theo giờ từng người chọn (ngày làm việc, bỏ qua khi trống), giám sát lỗi gửi Team Lead; dọn dẹp 2:00 hằng đêm. Khóa máy chủ `jobs_key` tự sinh trong Vault |
+| CSDL – `0020_task_id_fix` | Mã task từ số 10.000 trở đi: trước đây `lpad(...,4)` cắt thành `DTP-1000` (trùng), nay là `DTP-10000` |
+| Edge Function `notify-dispatch` | Gửi email qua SMTP Gmail (giới hạn 400 / ngày, quá thì tạm dừng email, chuông + Telegram vẫn chạy), gửi Telegram, gom nhiều tin của 1 người thành 1 thư, email tổng hợp, email giám sát; thiếu secret thì giữ tin chờ chứ không tính lỗi |
+| Edge Function `telegram` | Webhook (kiểm tra mã bí mật), `/start <mã>` để liên kết, `/stop` để hủy; Team Lead thiết lập bot từ web; gửi thử. Bot: `@task_his_dtp_bot` |
+| Web | Dashboard (Tổng quan, Thời gian xử lý, In / PDF A4 ngang, xuất Excel báo cáo); xuất Excel danh sách task; chuông thông báo (Realtime); Cài đặt → Thông báo: kênh email / Telegram, giờ email tổng hợp, "Gửi thử email tổng hợp", thẻ kết nối Telegram; Quản trị: Đơn vị, Ngày lễ (nhập nhanh nhiều dòng), Mẫu phiếu, Cấu hình, Hạn mức & lỗi; Góp ý (nút ở thanh bên, trang `/gop-y`) |
+| Sao lưu | `.github/workflows/backup.yml` (2:00 hằng đêm giờ VN, `pg_dump` mã hóa AES256, giữ 30 ngày) + `HuongDan_SaoLuu_KhoiPhuc.md` |
+| Script | `loadtest_measure.sql` thêm Dashboard, báo cáo thời gian, xuất Excel, chuông, email tổng hợp, nhắc ngưỡng |
+
+### 9.2 Test
+
+| Loại | Kết quả |
+|---|---|
+| SQL (chạy lại toàn bộ 19/12, trên CSDL thật, tự hoàn tác) | Tuần 1: 33/33 · Tuần 2: 16/16 · Tuần 3: 15/15 · Tuần 4: 14/14 · Đính kèm khi test: 4/4 · Tuần 5 báo cáo 6/6 · thông báo 6/6 · quản trị 6/6 · việc nền 9/9 — **tổng 113/113** |
+| Vitest | 84/84 (thêm test dựng nội dung email / gom tin); `vue-tsc` đạt |
+| Gửi thật | Email tổng hợp thử và email giao việc tới hộp thư Team Lead (bạn đã xác nhận nhận được); pg_cron tự đẩy hàng đợi mỗi phút; Telegram: thiết lập bot, liên kết tài khoản Team Lead, gửi thử thành công; 0 tin lỗi |
+| Thử tay (Team Lead) | Ngày lễ, Mẫu phiếu (thêm → thấy trong ô chọn khi tạo task → xóa), Dashboard 2 tab, Cài đặt, Thông báo, Telegram; không có lỗi console |
+| Tốc độ 20.000 task | **Bỏ qua theo yêu cầu của bạn.** Lần thử nạp phát hiện lỗi mã task ≥ 10.000 (đã sửa bằng `0020`); nạp 20.000 task vượt giới hạn thời gian của SQL Editor nên tự hoàn tác, không để lại dữ liệu |
+| Lỗi tìm ra, đã sửa | Mã task trùng từ số 10.000; test Tuần 1 ghi thẳng vào bảng danh mục (nay đi qua `admin_*`) |
+
+### 9.3 Chưa làm / lưu ý
+
+- Chưa đo tốc độ với 20.000 task (Tuần 4 đo 5.000 task: mọi màn hình dưới 100 ms). Muốn đo thì giảm `n_target` hoặc nạp nhiều lần 5.000.
+- Sao lưu chưa chạy: bạn cần thêm 2 secret `BACKUP_DB_URL`, `BACKUP_PASSPHRASE` trên GitHub (xem `HuongDan_SaoLuu_KhoiPhuc.md`).
+- Khi chuyển dữ liệu cũ (Tuần 6): ghi sẵn `alert_sent` cho task cũ để không bắn một loạt nhắc việc ngay lần chạy đầu.
+- Edge Function triển khai bằng Dashboard (chưa có `SUPABASE_ACCESS_TOKEN`), nên workflow `supabase.yml` có thể báo lỗi khi gộp `main`.
+- Thử BA / DEV trên giao diện Tuần 5 chưa làm riêng (các tab cùng trình duyệt dùng chung phiên Team Lead); quyền của BA / DEV đã có test SQL kiểm tra.
+- Tên Edge Function thực tế là `telegram` (mục 2.4 ghi `telegram-webhook`).
+
+### 9.4 Dữ liệu
+
+- CSDL còn đúng DTP-0001 "test phiếu" và DTP-0010 "Test phiếu 02" của bạn; không còn task / người thử tải; task mới tiếp theo là DTP-0011.
+- Ngày lễ 2027 bạn đã nhập giữ nguyên; dữ liệu thử `[THỬ]` (ngày lễ, mẫu phiếu) đã xóa.
