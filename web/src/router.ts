@@ -23,7 +23,7 @@ export const router = createRouter({
         { path: 'tasks/:id', component: () => import('@/views/TaskPageView.vue'), meta: { title: 'Chi tiết task' } },
         { path: 'board', component: () => import('@/views/BoardView.vue'), meta: { title: 'Board' } },
         { path: 'hang-cho', component: () => import('@/views/QueueView.vue'), meta: { title: 'Hàng chờ Team Lead' } },
-        { path: 'dashboard', component: () => import('@/views/ComingSoonView.vue'), meta: { title: 'Dashboard', week: 'Tuần 5', about: 'Số liệu tổng hợp: task theo trạng thái, đơn vị, người làm; thời gian xử lý từng bước; task quá hạn.' } },
+        { path: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: 'Dashboard' } },
         { path: 'cai-dat', component: () => import('@/views/SettingsView.vue'), meta: { title: 'Cài đặt' } },
         { path: 'bo-thiet-ke', component: () => import('@/views/DesignSystemView.vue'), meta: { title: 'Bộ thiết kế' } },
       ],
