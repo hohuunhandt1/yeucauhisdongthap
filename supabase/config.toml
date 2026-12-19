@@ -5,3 +5,7 @@ project_id = "yeucauhisdongthap"
 [functions.admin-members]
 # Hàm tự kiểm tra JWT bằng auth.getUser() và chỉ cho Team Lead; tắt kiểm tra ở cổng để tương thích khóa JWT kiểu mới.
 verify_jwt = false
+
+[functions.drive-files]
+# Google gọi lại (GET, không có JWT) khi Team Lead kết nối Drive; các thao tác POST tự kiểm tra JWT bằng auth.getUser().
+verify_jwt = false
