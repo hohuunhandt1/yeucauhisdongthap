@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, Building2, CalendarDays, Check, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
+import { Bell, Building2, CalendarDays, Check, HardDrive, KeyRound, LogOut, Mail, Monitor, Moon, Palette, Plus, RefreshCw, Send, ShieldCheck, SlidersHorizontal, Sun, User, Users } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
@@ -13,6 +13,7 @@ import type { AuthInfo, Member } from '@/lib/types'
 import { SAMPLE_HOLIDAYS } from '@/mock/data'
 import { useProto } from '@/stores/proto'
 import { useAuth } from '@/stores/auth'
+import { driveConnectUrl, driveDisconnect, driveStatus, type DriveStatus } from '@/api/tasks'
 
 const store = useProto() // chỉ dùng cho thông báo nổi (toast) và các mục quản trị còn là bản mẫu
 const auth = useAuth()
@@ -32,6 +33,7 @@ const TABS = computed(() => [
         { k: 'thanh-vien', label: 'Thành viên', icon: Users },
         { k: 'don-vi', label: 'Đơn vị', icon: Building2 },
         { k: 'ngay-le', label: 'Ngày lễ', icon: CalendarDays },
+        { k: 'drive', label: 'Lưu file', icon: HardDrive },
         { k: 'cau-hinh', label: 'Cấu hình', icon: SlidersHorizontal },
       ]
     : []),
@@ -171,6 +173,45 @@ const methodsOf = (m: Member) => [...m.providers.filter((p) => p !== 'email').ma
 const statusTone: Record<string, string> = { ACTIVE: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300', INVITED: 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300', LOCKED: 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300', REVOKED: 'bg-slate-100 text-slate-500 dark:bg-slate-900 dark:text-slate-400' }
 const statusLabel: Record<string, string> = { ACTIVE: 'Đang hoạt động', INVITED: 'Đã mời', LOCKED: 'Đã khóa', REVOKED: 'Đã thu hồi' }
 
+/* ---------- Lưu file trên Google Drive (Team Lead) ---------- */
+const drive = ref<DriveStatus | null>(null)
+const driveBusy = ref(false)
+const DRIVE_REASON: Record<string, string> = {
+  state: 'Phiên kết nối đã hết hạn hoặc không hợp lệ. Hãy bấm Kết nối lại.',
+  denied: 'Bạn đã không cho phép truy cập Google Drive.',
+  token: 'Google không cấp quyền dùng lâu dài (hoặc máy chủ chưa có Client Secret). Hãy thử kết nối lại.',
+  scope: 'Bạn chưa tích ô cho phép ứng dụng tạo file trên Google Drive. Hãy kết nối lại và tích ô đó.',
+}
+async function loadDrive() {
+  try {
+    drive.value = await driveStatus()
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+  }
+}
+async function connectDrive() {
+  driveBusy.value = true
+  try {
+    window.location.href = await driveConnectUrl()
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+    driveBusy.value = false
+  }
+}
+async function disconnectDrive() {
+  if (!confirm('Ngắt kết nối Google Drive? File đã đính kèm vẫn nằm trên Drive nhưng web sẽ không mở được và không tải file mới lên được cho tới khi kết nối lại.')) return
+  driveBusy.value = true
+  try {
+    await driveDisconnect()
+    store.toast('Đã ngắt kết nối Google Drive')
+    await loadDrive()
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+  } finally {
+    driveBusy.value = false
+  }
+}
+
 /* ---------- Mục quản trị còn là bản mẫu (Tuần 5) ---------- */
 const config = reactive({ workHours: '07:30-11:30,13:30-17:00', workDays: '1,2,3,4,5', devDays: 3, baDays: 1, sla: 'URGENT:1,HIGH:3,MEDIUM:5,LOW:10', dueSoon: 1, digest: 8, maxMb: 5, notifyThreshold: true })
 const holidays = ref([...SAMPLE_HOLIDAYS])
@@ -185,10 +226,16 @@ onMounted(async () => {
   // Vừa quay về từ Google sau khi liên kết: chỉ giữ Gmail trùng email được mời.
   const wrong = await auth.enforceGoogleEmail()
   if (wrong) store.toast(wrong, 'error')
+  // Vừa quay về từ Google sau khi kết nối Drive.
+  const d = route.query.drive
+  if (d === 'ok') store.toast('Đã kết nối Google Drive')
+  else if (d === 'error') store.toast(DRIVE_REASON[String(route.query.reason)] ?? 'Kết nối Google Drive không thành công. Hãy thử lại.', 'error')
+  if (d) router.replace({ query: { tab: tab.value } })
 })
 watch(tab, (t) => {
   if (t === 'bao-mat') loadSecurity()
   if (t === 'thanh-vien' && lead.value) loadMembers()
+  if (t === 'drive' && lead.value) loadDrive()
 }, { immediate: true })
 </script>
 
@@ -394,6 +441,31 @@ watch(tab, (t) => {
           </div>
           <label class="flex items-center gap-2 text-[13px]"><input v-model="config.notifyThreshold" type="checkbox" class="accent-brand-600" />Gửi email ngay khi task vượt ngưỡng (mỗi lần vượt chỉ nhắc 1 lần)</label>
           <UiButton variant="primary" @click="store.toast('Lưu cấu hình thật có ở trang Quản trị (Tuần 5)', 'info')">Lưu cấu hình</UiButton>
+        </section>
+
+        <!-- Lưu file trên Google Drive -->
+        <section v-else-if="tab === 'drive' && lead" class="card space-y-5 p-6">
+          <div>
+            <h2 class="font-semibold">Lưu file đính kèm trên Google Drive</h2>
+            <p class="mt-1 text-[13px] text-muted">File đính kèm của task được lưu vào thư mục riêng trên Google Drive của tài khoản kết nối. Web chỉ được thấy các file do chính web tạo ra (quyền <span class="font-mono">drive.file</span>), không đọc được file khác trong Drive. Người dùng xem file qua web, có kiểm tra quyền xem task.</p>
+          </div>
+          <div v-if="!drive" class="text-[13px] text-muted">Đang kiểm tra…</div>
+          <div v-else-if="drive.connected" class="flex flex-wrap items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+            <Check class="size-4" />
+            <span>Đã kết nối <b>{{ drive.account_email }}</b><template v-if="drive.connected_at"> · {{ fmtDate(drive.connected_at) }}</template></span>
+            <a v-if="drive.folder_id" :href="`https://drive.google.com/drive/folders/${drive.folder_id}`" target="_blank" rel="noopener" class="font-medium underline">Mở thư mục trên Drive</a>
+          </div>
+          <div v-else class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">Chưa kết nối: mọi người chưa đính kèm file được.</div>
+          <ol class="list-decimal space-y-1 pl-5 text-[13px] text-muted">
+            <li>Bấm <b>Kết nối Google Drive</b>, chọn tài khoản Google dùng để lưu file (VD tài khoản có 5 TB).</li>
+            <li>Cho phép ứng dụng tạo và mở file nó tạo ra trên Drive.</li>
+            <li>Web quay về trang này và báo “Đã kết nối”.</li>
+          </ol>
+          <div class="flex flex-wrap gap-2">
+            <UiButton variant="primary" :disabled="driveBusy || !drive" @click="connectDrive"><HardDrive />{{ drive?.connected ? 'Kết nối lại / đổi tài khoản' : 'Kết nối Google Drive' }}</UiButton>
+            <UiButton v-if="drive?.connected" variant="ghost" :disabled="driveBusy" @click="disconnectDrive">Ngắt kết nối</UiButton>
+          </div>
+          <p class="text-xs text-muted">Giới hạn: tối đa 10 MB mỗi file; ảnh tự nén sang WebP 1.600 px trước khi tải lên. Gỡ file trên web chỉ ẩn khỏi task, file vẫn còn trên Drive.</p>
         </section>
 
         <section v-else class="card p-10 text-center text-muted">Mục này chỉ dành cho Team Lead.</section>

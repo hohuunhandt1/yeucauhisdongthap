@@ -1,136 +1,146 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { ArrowDown, ArrowUp, Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Columns3, Download, Flame, Search, X } from 'lucide-vue-next'
+import {
+  AlertCircle, Bookmark, BookmarkPlus, ChevronLeft, ChevronRight, Columns3, Download, Flame, Loader2, Plus, Search, Trash2, X,
+} from 'lucide-vue-next'
 import FilterChip from '@/components/ui/FilterChip.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import PriorityTag from '@/components/ui/PriorityTag.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { PRIORITIES, STATUSES, TASK_MODULES, TASK_TYPES, TYPE_LABEL, UNITS, UNIT_BY_CODE, normalize } from '@/lib/domain'
-import { fmtDate, fmtHours, timeAgo } from '@/lib/format'
+import { PRIORITIES, STATUSES, TASK_MODULES, TASK_TYPES, TYPE_LABEL, UNITS, UNIT_BY_CODE } from '@/lib/domain'
+import { fmtDate, timeAgo } from '@/lib/format'
+import {
+  LEAD_ONLY_QUICK, QUICK, SORTS, filtersFromQuery, filtersToQuery, hasFilter, savedQueryOf, searchPayload,
+  type ListFilters, type ListKey,
+} from '@/lib/task-query'
+import { isDueSoon, isOverdue, threshold } from '@/lib/task-flags'
+import { createFilter, listFilters, removeFilter, searchTasks, type SavedFilter, type TaskRow } from '@/api/tasks'
 import { useProto } from '@/stores/proto'
-import type { Task } from '@/mock/data'
+import { useAuth } from '@/stores/auth'
+import { usePeople } from '@/stores/people'
 
-const store = useProto()
+const PAGE_SIZE = 50
+const store = useProto() // thông báo nổi (toast)
+const auth = useAuth()
+const people = usePeople()
 const route = useRoute()
 const router = useRouter()
+const qc = useQueryClient()
+const isLead = computed(() => auth.profile?.role === 'LEAD')
 
-const f = reactive<Record<string, string[]>>({ status: [], type: [], module: [], unit: [], priority: [], assignee: [], due: [] })
-const q = ref('')
-const activeSaved = ref<string | null>(null)
+/* ---------- Bộ lọc nằm trên URL ---------- */
+const filters = computed(() => filtersFromQuery(route.query))
+function setFilters(patch: Partial<ListFilters>, keepPage = false) {
+  const next = { ...filters.value, ...patch, lists: { ...filters.value.lists, ...(patch.lists ?? {}) } }
+  if (!keepPage) next.page = 1
+  router.replace({ query: filtersToQuery(next, route.query) })
+}
+const setList = (k: ListKey, v: string[]) => setFilters({ lists: { ...filters.value.lists, [k]: v } })
 
+// Ô tìm: chờ 300 ms sau khi ngừng gõ mới tìm
+const text = ref(filters.value.text)
+let timer: ReturnType<typeof setTimeout> | undefined
+watch(text, (v) => {
+  clearTimeout(timer)
+  timer = setTimeout(() => v.trim() !== filters.value.text && setFilters({ text: v }), 300)
+})
+watch(() => filters.value.text, (v) => v !== text.value.trim() && (text.value = v))
+
+/* ---------- Dữ liệu ---------- */
+const payload = computed(() => searchPayload(filters.value, PAGE_SIZE))
+const { data, isFetching, isPending, error, refetch } = useQuery({
+  queryKey: ['tasks', payload],
+  queryFn: () => searchTasks(payload.value),
+  placeholderData: keepPreviousData,
+  staleTime: 15_000,
+})
+const rows = computed<TaskRow[]>(() => data.value?.items ?? [])
+const total = computed(() => data.value?.total ?? 0)
+const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
+const page = computed(() => data.value?.page ?? filters.value.page)
+
+/* ---------- Cột ---------- */
 const COLS = [
   ['status', 'Trạng thái'], ['type', 'Loại'], ['module', 'Phân hệ'], ['unit', 'Đơn vị'], ['priority', 'Ưu tiên'],
-  ['assignee', 'DEV'], ['tester', 'BA test'], ['reporter', 'Người tạo'], ['due', 'Hạn'], ['devHours', 'Giờ DEV'], ['updated', 'Cập nhật'],
+  ['assignee', 'DEV'], ['tester', 'BA test'], ['reporter', 'Người tạo'], ['due', 'Hạn'], ['created', 'Ngày tạo'], ['updated', 'Cập nhật'],
 ] as const
 type Col = (typeof COLS)[number][0]
-const cols = ref<Col[]>(JSON.parse(localStorage.getItem('list.cols') || 'null') ?? ['status', 'type', 'unit', 'priority', 'assignee', 'due', 'updated'])
-watch(cols, (v) => localStorage.setItem('list.cols', JSON.stringify(v)), { deep: true })
+const cols = ref<Col[]>(JSON.parse(localStorage.getItem('list.cols.v2') || 'null') ?? ['status', 'type', 'unit', 'priority', 'assignee', 'due', 'updated'])
+watch(cols, (v) => localStorage.setItem('list.cols.v2', JSON.stringify(v)), { deep: true })
 const show = (c: Col) => cols.value.includes(c)
 
-const sortKey = ref<string>('updated')
-const sortDir = ref<1 | -1>(-1)
-function sortBy(k: string) {
-  if (sortKey.value === k) sortDir.value = sortDir.value === 1 ? -1 : 1
-  else {
-    sortKey.value = k
-    sortDir.value = k === 'updated' ? -1 : 1
-  }
-}
-const prioRank = Object.fromEntries(PRIORITIES.map(([k], i) => [k, i]))
-const statusRank = Object.fromEntries(STATUSES.map((s) => [s.code, s.order]))
-const sortVal = (t: Task): string | number => {
-  switch (sortKey.value) {
-    case 'id': return t.id
-    case 'title': return normalize(t.title)
-    case 'status': return statusRank[t.status]
-    case 'priority': return prioRank[t.priority]
-    case 'due': return t.dueDate ?? '9999'
-    case 'devHours': return t.devHours
-    default: return t.updatedAt
-  }
-}
-
-const filtered = computed(() => {
-  const n = normalize(q.value.trim())
-  return store.visibleTasks
-    .filter((t) => !n || normalize(`${t.id} ${t.title} ${t.rptCode} ${t.menuPath}`).includes(n) || t.unitCodes.some((u) => UNIT_BY_CODE[u]?.aliases.some((a) => normalize(a).includes(n))))
-    .filter((t) => !f.status.length || f.status.includes(t.status))
-    .filter((t) => !f.type.length || f.type.includes(t.type))
-    .filter((t) => !f.module.length || f.module.includes(t.module))
-    .filter((t) => !f.unit.length || t.unitCodes.some((u) => f.unit.includes(u)))
-    .filter((t) => !f.priority.length || f.priority.includes(t.priority))
-    .filter((t) => !f.assignee.length || f.assignee.includes(t.assignee ?? ''))
-    .filter((t) => !f.due.length || (f.due.includes('overdue') && store.isOverdue(t)) || (f.due.includes('soon') && store.isDueSoon(t)) || (f.due.includes('alert') && !!store.threshold(t)))
-    .sort((a, b) => {
-      const x = sortVal(a), y = sortVal(b)
-      return (x < y ? -1 : x > y ? 1 : 0) * sortDir.value
-    })
-})
-
-const PAGE = 20
-const page = ref(1)
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)))
-const rows = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
-watch([filtered], () => (page.value = Math.min(page.value, pages.value)))
-watch([q, () => JSON.stringify(f)], () => (page.value = 1))
-
-const anyFilter = computed(() => q.value || Object.values(f).some((v) => v.length))
-function clearAll() {
-  q.value = ''
-  Object.keys(f).forEach((k) => (f[k] = []))
-  activeSaved.value = null
-}
-function applySaved(id: string) {
-  const s = store.savedFilters.find((x) => x.id === id)!
-  clearAll()
-  Object.entries(s.query).forEach(([k, v]) => (f[k] = [...v]))
-  activeSaved.value = id
+/* ---------- Bộ lọc đã lưu ---------- */
+const saved = useQuery({ queryKey: ['filters'], queryFn: listFilters, staleTime: 60_000 })
+const currentKey = computed(() => JSON.stringify(savedQueryOf(filters.value)))
+const activeSaved = computed(() => saved.data.value?.find((s) => JSON.stringify(s.json_query) === currentKey.value)?.id ?? null)
+function applySaved(s: SavedFilter) {
+  if (activeSaved.value === s.id) return clearAll()
+  const keep = typeof route.query.task === 'string' ? { task: route.query.task } : {}
+  router.replace({ query: { ...s.json_query, ...keep } })
 }
 const saveName = ref('')
-function saveCurrent() {
-  if (!saveName.value.trim()) return
-  const query = Object.fromEntries(Object.entries(f).filter(([, v]) => v.length).map(([k, v]) => [k, [...v]]))
-  store.savedFilters.push({ id: `f${Date.now()}`, name: saveName.value.trim(), query, shared: false })
-  store.toast(`Đã lưu bộ lọc "${saveName.value.trim()}"`)
-  saveName.value = ''
+const saveShared = ref(false)
+const saveOpen = ref(false)
+const createM = useMutation({
+  mutationFn: () => createFilter(auth.profile!.id, saveName.value.trim(), savedQueryOf(filters.value), isLead.value && saveShared.value),
+  onSuccess: (f) => {
+    store.toast(`Đã lưu bộ lọc "${f.name}"`)
+    saveName.value = ''
+    saveShared.value = false
+    saveOpen.value = false
+    qc.invalidateQueries({ queryKey: ['filters'] })
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+const removeM = useMutation({
+  mutationFn: (id: number) => removeFilter(id),
+  onSuccess: () => qc.invalidateQueries({ queryKey: ['filters'] }),
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+function delSaved(s: SavedFilter) {
+  if (confirm(`Xóa bộ lọc "${s.name}"?`)) removeM.mutate(s.id)
+}
+const canDelSaved = (s: SavedFilter) => s.owner === auth.profile?.id || isLead.value
+
+function clearAll() {
+  text.value = ''
+  const keep = typeof route.query.task === 'string' ? { task: route.query.task } : {}
+  router.replace({ query: keep })
 }
 
-const selected = ref<string[]>([])
-const allOnPage = computed(() => rows.value.length > 0 && rows.value.every((r) => selected.value.includes(r.id)))
-function toggleAll() {
-  selected.value = allOnPage.value ? selected.value.filter((id) => !rows.value.some((r) => r.id === id)) : [...new Set([...selected.value, ...rows.value.map((r) => r.id)])]
-}
-const bulkConfirmable = computed(() => store.me.role === 'LEAD' ? selected.value.filter((id) => store.taskById(id)?.status === 'TEST_OK') : [])
-function bulkConfirm() {
-  const ids = [...bulkConfirmable.value]
-  ids.forEach((id) => store.transition(id, 'DONE'))
-  selected.value = []
-}
-function open(t: Task) {
+function open(t: TaskRow) {
   router.push({ query: { ...route.query, task: t.id } })
 }
+function goPage(p: number) {
+  setFilters({ page: p }, true)
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
 
-const opt = {
+const quickOptions = computed(() => QUICK.filter(([k]) => isLead.value || !LEAD_ONLY_QUICK.includes(k)))
+const opt = computed(() => ({
   status: STATUSES.map((s) => ({ value: s.code, label: s.name })),
   type: TASK_TYPES.map(([v, l]) => ({ value: v, label: l })),
   module: TASK_MODULES.map((m) => ({ value: m, label: m })),
   unit: UNITS.map((u) => ({ value: u.code, label: u.short })),
   priority: PRIORITIES.map(([v, l]) => ({ value: v, label: l })),
-  assignee: computed(() => store.activePeople('DEV').map((p) => ({ value: p.id, label: p.name }))),
-  due: [{ value: 'overdue', label: 'Quá hạn' }, { value: 'soon', label: 'Sắp đến hạn' }, { value: 'alert', label: 'Vượt ngưỡng' }],
-}
+  assignee: [{ value: 'none', label: 'Chưa giao' }, ...people.rows.filter((p) => p.role === 'DEV').map((p) => ({ value: p.id, label: p.name || p.email }))],
+  reporter: people.rows.filter((p) => p.role !== 'DEV' || p.status === 'ACTIVE').map((p) => ({ value: p.id, label: p.name || p.email })),
+}))
 </script>
 
 <template>
   <div class="mx-auto max-w-[1600px] space-y-4 px-4 py-6 sm:px-6">
     <div class="flex flex-wrap items-center gap-3">
       <h1 class="text-xl font-semibold">Danh sách task</h1>
-      <span class="text-muted">{{ filtered.length }} task</span>
+      <span class="text-muted">{{ isPending ? 'Đang tải…' : `${total.toLocaleString('vi-VN')} task` }}</span>
+      <Loader2 v-if="isFetching && !isPending" class="size-4 animate-spin text-muted" />
       <div class="ml-auto flex items-center gap-2">
-        <UiButton size="sm" @click="store.toast('Bản mẫu: Tuần 5 sẽ xuất Excel đúng các cột đang hiện', 'info')"><Download />Xuất Excel</UiButton>
+        <UiButton size="sm" variant="primary" @click="router.push('/tasks/moi')"><Plus />Tạo yêu cầu</UiButton>
+        <UiButton size="sm" title="Có ở Tuần 5" @click="store.toast('Xuất Excel đúng các cột đang hiện sẽ có ở Tuần 5', 'info')"><Download />Xuất Excel</UiButton>
         <PopoverRoot>
           <PopoverTrigger as-child><UiButton size="sm"><Columns3 />Cột</UiButton></PopoverTrigger>
           <PopoverPortal>
@@ -147,100 +157,135 @@ const opt = {
     <!-- Bộ lọc đã lưu -->
     <div class="flex flex-wrap items-center gap-2">
       <Bookmark class="size-4 text-muted" />
-      <button
-        v-for="s in store.savedFilters"
-        :key="s.id"
-        class="h-7 rounded-md px-2.5 text-[13px] font-medium"
-        :class="activeSaved === s.id ? 'bg-brand-600 text-white' : 'bg-surface-2 hover:bg-brand-50 dark:hover:bg-brand-900'"
-        @click="activeSaved === s.id ? clearAll() : applySaved(s.id)"
-      >
-        {{ s.name }}<span v-if="s.shared" class="ml-1 opacity-70">· chung</span>
-      </button>
-      <PopoverRoot v-if="anyFilter">
+      <span v-for="s in saved.data.value ?? []" :key="s.id" class="group inline-flex items-center">
+        <button
+          class="h-7 rounded-md px-2.5 text-[13px] font-medium"
+          :class="activeSaved === s.id ? 'bg-brand-600 text-white' : 'bg-surface-2 hover:bg-brand-50 dark:hover:bg-brand-900'"
+          @click="applySaved(s)"
+        >
+          {{ s.name }}<span v-if="s.shared" class="ml-1 opacity-70">· chung</span>
+        </button>
+        <button v-if="canDelSaved(s)" class="ml-0.5 hidden rounded p-1 text-muted group-hover:inline-flex hover:text-red-600" :title="`Xóa bộ lọc ${s.name}`" @click="delSaved(s)"><Trash2 class="size-3.5" /></button>
+      </span>
+      <span v-if="!saved.data.value?.length && !hasFilter(filters)" class="text-[13px] text-muted">Chọn bộ lọc rồi bấm "Lưu bộ lọc này" để dùng lại lần sau.</span>
+      <PopoverRoot v-if="hasFilter(filters)" v-model:open="saveOpen">
         <PopoverTrigger class="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[13px] text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900"><BookmarkPlus class="size-4" />Lưu bộ lọc này</PopoverTrigger>
         <PopoverPortal>
           <PopoverContent :side-offset="6" class="card z-50 w-64 space-y-2 p-3 shadow-xl">
-            <input v-model="saveName" class="input" placeholder="Tên bộ lọc" @keydown.enter="saveCurrent" />
-            <UiButton size="sm" variant="primary" class="w-full" @click="saveCurrent">Lưu</UiButton>
+            <input v-model="saveName" class="input" maxlength="60" placeholder="Tên bộ lọc" @keydown.enter="saveName.trim() && createM.mutate()" />
+            <label v-if="isLead" class="flex items-center gap-2 text-[13px]"><input v-model="saveShared" type="checkbox" class="accent-brand-600" />Chia sẻ cho cả nhóm</label>
+            <UiButton size="sm" variant="primary" class="w-full" :disabled="!saveName.trim() || createM.isPending.value" @click="createM.mutate()">Lưu</UiButton>
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
-      <div class="relative w-full sm:w-72">
-        <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
-        <input v-model="q" class="input h-8 pl-8" placeholder="Tìm mã, tiêu đề, RPT, đơn vị (không cần dấu)" />
-      </div>
-      <FilterChip v-model="f.status" label="Trạng thái" :options="opt.status" />
-      <FilterChip v-model="f.type" label="Loại" :options="opt.type" />
-      <FilterChip v-model="f.unit" label="Đơn vị" :options="opt.unit" />
-      <FilterChip v-model="f.module" label="Phân hệ" :options="opt.module" />
-      <FilterChip v-model="f.priority" label="Ưu tiên" :options="opt.priority" />
-      <FilterChip v-model="f.assignee" label="DEV" :options="opt.assignee.value" />
-      <FilterChip v-model="f.due" label="Hạn" :options="opt.due" />
-      <button v-if="anyFilter" class="inline-flex h-8 items-center gap-1 px-2 text-[13px] text-muted hover:text-ink" @click="clearAll"><X class="size-3.5" />Xóa lọc</button>
+    <!-- Lọc nhanh -->
+    <div class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 scroll-thin">
+      <button
+        v-for="[k, l] in quickOptions"
+        :key="k"
+        class="h-7 shrink-0 rounded-full border px-3 text-[13px] whitespace-nowrap"
+        :class="filters.quick === k ? 'border-brand-600 bg-brand-600 text-white' : 'border-line bg-surface hover:bg-surface-2'"
+        @click="setFilters({ quick: filters.quick === k ? '' : k })"
+      >
+        {{ l }}
+      </button>
     </div>
 
-    <!-- Thanh thao tác hàng loạt -->
-    <div v-if="selected.length" class="flex flex-wrap items-center gap-3 rounded-lg bg-brand-600 px-4 py-2 text-white">
-      <b>Đã chọn {{ selected.length }}</b>
-      <UiButton v-if="store.me.role === 'LEAD'" size="sm" variant="success" :disabled="!bulkConfirmable.length" @click="bulkConfirm">Xác nhận hoàn thành ({{ bulkConfirmable.length }})</UiButton>
-      <UiButton size="sm" variant="ghost" class="text-white hover:bg-white/15" @click="store.toast('Bản mẫu: xuất các dòng đã chọn', 'info')"><Download />Xuất</UiButton>
-      <button class="ml-auto text-[13px] underline" @click="selected = []">Bỏ chọn</button>
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative w-full sm:w-80">
+        <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted" />
+        <input v-model="text" class="input h-8 pl-8" placeholder="Tìm mã, tiêu đề, nội dung, RPT (không cần dấu)" />
+      </div>
+      <FilterChip :model-value="filters.lists.status" label="Trạng thái" :options="opt.status" @update:model-value="setList('status', $event)" />
+      <FilterChip :model-value="filters.lists.type" label="Loại" :options="opt.type" @update:model-value="setList('type', $event)" />
+      <FilterChip :model-value="filters.lists.unit" label="Đơn vị" :options="opt.unit" @update:model-value="setList('unit', $event)" />
+      <FilterChip :model-value="filters.lists.module" label="Phân hệ" :options="opt.module" @update:model-value="setList('module', $event)" />
+      <FilterChip :model-value="filters.lists.priority" label="Ưu tiên" :options="opt.priority" @update:model-value="setList('priority', $event)" />
+      <FilterChip :model-value="filters.lists.assignee" label="DEV" :options="opt.assignee" @update:model-value="setList('assignee', $event)" />
+      <FilterChip :model-value="filters.lists.reporter" label="Người tạo" :options="opt.reporter" @update:model-value="setList('reporter', $event)" />
+      <PopoverRoot>
+        <PopoverTrigger
+          class="inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[13px] whitespace-nowrap"
+          :class="filters.from || filters.to ? 'border-brand-300 bg-brand-50 text-brand-800 dark:border-brand-700 dark:bg-brand-900 dark:text-brand-100' : 'border-line bg-surface hover:bg-surface-2'"
+        >
+          Ngày tạo<template v-if="filters.from || filters.to">: <b class="font-medium">{{ filters.from ? fmtDate(filters.from) : '…' }} – {{ filters.to ? fmtDate(filters.to) : '…' }}</b></template>
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent :side-offset="6" class="card z-50 w-64 space-y-2 p-3 shadow-xl">
+            <label class="block text-[13px]">Từ ngày<input type="date" class="input mt-1" :value="filters.from" @change="setFilters({ from: ($event.target as HTMLInputElement).value })" /></label>
+            <label class="block text-[13px]">Đến ngày<input type="date" class="input mt-1" :value="filters.to" @change="setFilters({ to: ($event.target as HTMLInputElement).value })" /></label>
+            <button v-if="filters.from || filters.to" class="text-[13px] text-muted hover:text-ink" @click="setFilters({ from: '', to: '' })">Bỏ lọc ngày</button>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+      <select class="input h-8 w-auto rounded-full py-0 text-[13px]" :value="filters.sort" aria-label="Sắp xếp" @change="setFilters({ sort: ($event.target as HTMLSelectElement).value as ListFilters['sort'] })">
+        <option v-for="[k, l] in SORTS" :key="k" :value="k">{{ l }}</option>
+      </select>
+      <button v-if="hasFilter(filters)" class="inline-flex h-8 items-center gap-1 px-2 text-[13px] text-muted hover:text-ink" @click="clearAll"><X class="size-3.5" />Xóa lọc</button>
+    </div>
+
+    <div v-if="error" class="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+      <AlertCircle class="size-4 shrink-0" />{{ error.message }}
+      <button class="ml-auto font-medium underline" @click="refetch()">Thử lại</button>
     </div>
 
     <!-- Bảng (máy tính) -->
-    <div class="card hidden overflow-x-auto md:block">
+    <div class="card hidden overflow-x-auto md:block" :class="isFetching && !isPending && 'opacity-70 transition-opacity'">
       <table class="w-full text-[13px]">
         <thead class="border-b border-line bg-surface-2/60 text-left text-xs text-muted">
           <tr>
-            <th class="w-10 px-3 py-2.5"><input type="checkbox" class="accent-brand-600" :checked="allOnPage" @change="toggleAll" /></th>
-            <th v-for="[k, l] in ([['id', 'Mã'], ['title', 'Tiêu đề']] as const)" :key="k" class="cursor-pointer px-3 py-2.5 font-medium select-none hover:text-ink" @click="sortBy(k)">
-              <span class="inline-flex items-center gap-1">{{ l }}<component :is="sortDir === 1 ? ArrowUp : ArrowDown" v-if="sortKey === k" class="size-3.5" /></span>
-            </th>
+            <th class="px-3 py-2.5 font-medium">Mã</th>
+            <th class="px-3 py-2.5 font-medium">Tiêu đề</th>
             <template v-for="[k, l] in COLS" :key="k">
-              <th v-if="show(k)" class="px-3 py-2.5 font-medium whitespace-nowrap select-none" :class="['status', 'priority', 'due', 'devHours', 'updated'].includes(k) && 'cursor-pointer hover:text-ink'" @click="['status', 'priority', 'due', 'devHours', 'updated'].includes(k) && sortBy(k)">
-                <span class="inline-flex items-center gap-1">{{ l }}<component :is="sortDir === 1 ? ArrowUp : ArrowDown" v-if="sortKey === k" class="size-3.5" /></span>
-              </th>
+              <th v-if="show(k)" class="px-3 py-2.5 font-medium whitespace-nowrap">{{ l }}</th>
             </template>
           </tr>
         </thead>
         <tbody class="divide-y divide-line">
+          <template v-if="isPending">
+            <tr v-for="i in 8" :key="i"><td :colspan="2 + cols.length" class="px-3 py-3"><div class="h-4 animate-pulse rounded bg-surface-2"></div></td></tr>
+          </template>
           <tr
             v-for="t in rows"
             :key="t.id"
             class="cursor-pointer hover:bg-surface-2"
-            :class="[selected.includes(t.id) && 'bg-brand-50/70 dark:bg-brand-900/40', route.query.task === t.id && 'bg-brand-50 dark:bg-brand-900/60']"
+            :class="route.query.task === t.id && 'bg-brand-50 dark:bg-brand-900/60'"
             @click="open(t)"
           >
-            <td class="px-3 py-2.5" @click.stop><input v-model="selected" type="checkbox" :value="t.id" class="accent-brand-600" /></td>
             <td class="px-3 py-2.5 font-mono text-xs font-semibold whitespace-nowrap text-brand-700 dark:text-brand-300">{{ t.id }}</td>
-            <td class="max-w-[420px] min-w-[260px] px-3 py-2.5">
+            <td class="max-w-[440px] min-w-[260px] px-3 py-2.5">
               <div class="flex items-center gap-1.5">
-                <Flame v-if="store.threshold(t)" class="size-3.5 shrink-0 text-orange-600" :title="store.threshold(t) ?? ''" />
+                <Flame v-if="threshold(t)" class="size-3.5 shrink-0 text-orange-600" :title="threshold(t) ?? ''" />
                 <span class="truncate font-medium">{{ t.title }}</span>
+                <span v-if="t.is_test" class="shrink-0 rounded bg-surface-2 px-1.5 text-[10px] font-medium text-muted" title="Dữ liệu test, sẽ xóa trước khi chạy chính thức">Dữ liệu test</span>
               </div>
             </td>
             <td v-if="show('status')" class="px-3 py-2.5"><StatusBadge :status="t.status" size="sm" /></td>
-            <td v-if="show('type')" class="px-3 py-2.5 whitespace-nowrap">{{ TYPE_LABEL[t.type] }}</td>
-            <td v-if="show('module')" class="px-3 py-2.5 whitespace-nowrap">{{ t.module }}</td>
-            <td v-if="show('unit')" class="px-3 py-2.5 whitespace-nowrap">{{ UNIT_BY_CODE[t.unitCodes[0]]?.short }}<span v-if="t.unitCodes.length > 1" class="text-muted"> +{{ t.unitCodes.length - 1 }}</span></td>
+            <td v-if="show('type')" class="px-3 py-2.5 whitespace-nowrap">{{ TYPE_LABEL[t.type] ?? t.type }}</td>
+            <td v-if="show('module')" class="px-3 py-2.5 whitespace-nowrap">{{ t.module ?? '—' }}</td>
+            <td v-if="show('unit')" class="px-3 py-2.5 whitespace-nowrap">{{ UNIT_BY_CODE[t.unit_codes[0]]?.short ?? '—' }}<span v-if="t.unit_codes.length > 1" class="text-muted"> +{{ t.unit_codes.length - 1 }}</span></td>
             <td v-if="show('priority')" class="px-3 py-2.5"><PriorityTag :priority="t.priority" /></td>
             <td v-if="show('assignee')" class="px-3 py-2.5"><UserAvatar :id="t.assignee" with-name /></td>
             <td v-if="show('tester')" class="px-3 py-2.5"><UserAvatar :id="t.tester" with-name /></td>
             <td v-if="show('reporter')" class="px-3 py-2.5"><UserAvatar :id="t.reporter" with-name /></td>
-            <td v-if="show('due')" class="px-3 py-2.5 whitespace-nowrap" :class="store.isOverdue(t) ? 'font-semibold text-red-700 dark:text-red-400' : store.isDueSoon(t) ? 'text-amber-700 dark:text-amber-400' : ''">{{ fmtDate(t.dueDate) }}</td>
-            <td v-if="show('devHours')" class="px-3 py-2.5 whitespace-nowrap tabular-nums">{{ fmtHours(t.devHours) }}</td>
-            <td v-if="show('updated')" class="px-3 py-2.5 whitespace-nowrap text-muted">{{ timeAgo(t.updatedAt) }}</td>
+            <td v-if="show('due')" class="px-3 py-2.5 whitespace-nowrap" :class="isOverdue(t) ? 'font-semibold text-red-700 dark:text-red-400' : isDueSoon(t) ? 'text-amber-700 dark:text-amber-400' : ''">{{ fmtDate(t.due_date) }}</td>
+            <td v-if="show('created')" class="px-3 py-2.5 whitespace-nowrap text-muted">{{ fmtDate(t.created_at) }}</td>
+            <td v-if="show('updated')" class="px-3 py-2.5 whitespace-nowrap text-muted">{{ timeAgo(t.updated_at) }}</td>
           </tr>
-          <tr v-if="!rows.length"><td :colspan="3 + cols.length" class="px-3 py-14 text-center text-muted">Không có task phù hợp bộ lọc.</td></tr>
+          <tr v-if="!isPending && !rows.length">
+            <td :colspan="2 + cols.length" class="px-3 py-14 text-center text-muted">
+              {{ hasFilter(filters) ? 'Không có task phù hợp bộ lọc.' : 'Chưa có task nào. Bấm "Tạo yêu cầu" để tạo task đầu tiên.' }}
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
 
     <!-- Thẻ (điện thoại) -->
     <div class="space-y-2 md:hidden">
+      <div v-if="isPending" class="card h-24 animate-pulse"></div>
       <button v-for="t in rows" :key="t.id" class="card block w-full p-3.5 text-left" @click="open(t)">
         <div class="flex items-center gap-2">
           <span class="font-mono text-xs font-semibold text-brand-700 dark:text-brand-300">{{ t.id }}</span>
@@ -249,18 +294,19 @@ const opt = {
         </div>
         <div class="mt-1.5 font-medium">{{ t.title }}</div>
         <div class="mt-2 flex items-center gap-2 text-xs text-muted">
-          <span>{{ t.unitCodes.map((u) => UNIT_BY_CODE[u]?.short).join(', ') }}</span>
-          <span v-if="t.dueDate" :class="store.isOverdue(t) && 'font-semibold text-red-700'">· Hạn {{ fmtDate(t.dueDate) }}</span>
+          <span class="truncate">{{ t.unit_codes.map((u) => UNIT_BY_CODE[u]?.short ?? u).join(', ') }}</span>
+          <span v-if="t.due_date" class="shrink-0" :class="isOverdue(t) && 'font-semibold text-red-700'">· Hạn {{ fmtDate(t.due_date) }}</span>
           <UserAvatar :id="t.assignee" size="xs" class="ml-auto" />
         </div>
       </button>
+      <p v-if="!isPending && !rows.length" class="py-10 text-center text-muted">Không có task phù hợp.</p>
     </div>
 
     <div class="flex items-center justify-between text-[13px] text-muted">
-      <span>Trang {{ page }}/{{ pages }} · {{ PAGE }} dòng mỗi trang</span>
+      <span>Trang {{ page }}/{{ pages }} · {{ PAGE_SIZE }} dòng mỗi trang</span>
       <div class="flex gap-1">
-        <UiButton size="icon" :disabled="page <= 1" aria-label="Trang trước" @click="page--"><ChevronLeft /></UiButton>
-        <UiButton size="icon" :disabled="page >= pages" aria-label="Trang sau" @click="page++"><ChevronRight /></UiButton>
+        <UiButton size="icon" :disabled="page <= 1" aria-label="Trang trước" @click="goPage(page - 1)"><ChevronLeft /></UiButton>
+        <UiButton size="icon" :disabled="page >= pages" aria-label="Trang sau" @click="goPage(page + 1)"><ChevronRight /></UiButton>
       </div>
     </div>
   </div>

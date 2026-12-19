@@ -11,6 +11,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiModal from '@/components/ui/UiModal.vue'
 import UiToaster from '@/components/ui/UiToaster.vue'
 import TaskDetail from './TaskDetail.vue'
+import ProtoTaskDetail from './ProtoTaskDetail.vue'
 import TransitionDialog from './TransitionDialog.vue'
 import CommandPalette from './CommandPalette.vue'
 import { NAV } from './nav'
@@ -19,14 +20,18 @@ import { isDark, toggleTheme } from '@/lib/theme'
 import { timeAgo } from '@/lib/format'
 import { useProto } from '@/stores/proto'
 import { useAuth } from '@/stores/auth'
+import { usePeople } from '@/stores/people'
 
 const store = useProto()
 const auth = useAuth()
 /** Công tắc đổi vai trò giả chỉ còn khi chạy trên máy phát triển. */
 const devSwitcher = import.meta.env.DEV
-// Trang task còn dùng dữ liệu mẫu: xem theo đúng vai trò thật của người đăng nhập.
+usePeople().load()
+// Board, Hàng chờ, Trang chủ, Báo cáo còn dùng dữ liệu mẫu (Tuần 4–5): xem theo đúng vai trò thật của người đăng nhập.
 watch(() => auth.profile?.role, (r) => r && store.me.role !== r && store.switchRole(r), { immediate: true })
-const showMockBanner = computed(() => !route.path.startsWith('/cai-dat'))
+/** Trang Danh sách / Tạo / Sửa / Chi tiết task đã dùng dữ liệu thật (Tuần 3). */
+const realPage = computed(() => route.path.startsWith('/tasks'))
+const showMockBanner = computed(() => !route.path.startsWith('/cai-dat') && !realPage.value)
 let leaving = false // tự bấm Đăng xuất: không báo "phiên đã kết thúc"
 async function logout() {
   leaving = true
@@ -200,7 +205,7 @@ const roles: Role[] = ['LEAD', 'BA', 'DEV']
       </header>
 
       <div v-if="showMockBanner" class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
-        <b>Dữ liệu mẫu:</b> các trang task đang dùng dữ liệu giả để xem giao diện. Dữ liệu thật có từ Tuần 3.
+        <b>Dữ liệu mẫu:</b> trang này còn dùng dữ liệu giả để xem giao diện (dữ liệu thật có ở Tuần 4–5). Task thật xem ở <RouterLink to="/tasks" class="font-semibold underline">Danh sách task</RouterLink>.
       </div>
       <main class="min-w-0 flex-1">
         <RouterView :key="store.me.id" />
@@ -208,7 +213,10 @@ const roles: Role[] = ['LEAD', 'BA', 'DEV']
     </div>
 
     <UiModal v-model:open="drawerOpen" side="right">
-      <TaskDetail v-if="drawerId" :task-id="drawerId" mode="drawer" @close="drawerOpen = false" />
+      <template v-if="drawerId">
+        <TaskDetail v-if="realPage" :task-id="drawerId" mode="drawer" @close="drawerOpen = false" />
+        <ProtoTaskDetail v-else :task-id="drawerId" mode="drawer" @close="drawerOpen = false" />
+      </template>
     </UiModal>
     <TransitionDialog />
     <CommandPalette v-model:open="palette" />

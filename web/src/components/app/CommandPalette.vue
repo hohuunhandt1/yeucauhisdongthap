@@ -5,12 +5,13 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import { CornerDownLeft, FileText, Search } from 'lucide-vue-next'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { normalize } from '@/lib/domain'
-import { useProto } from '@/stores/proto'
+import { useAuth } from '@/stores/auth'
+import { searchTasks, type TaskRow } from '@/api/tasks'
 import { NAV } from './nav'
 
-/** Bảng lệnh Ctrl+K: gõ mã DTP-0012 / một phần tiêu đề để mở task, hoặc tên trang để chuyển trang. */
+/** Bảng lệnh Ctrl+K: gõ mã DTP-0012 / một phần tiêu đề để mở task (tìm trên dữ liệu thật), hoặc tên trang để chuyển trang. */
 const open = defineModel<boolean>('open', { required: true })
-const store = useProto()
+const auth = useAuth()
 const router = useRouter()
 const q = ref('')
 const idx = ref(0)
@@ -18,21 +19,42 @@ watch(open, (v) => {
   if (v) {
     q.value = ''
     idx.value = 0
+    runSearch()
   }
 })
+
+// Tìm task trên máy chủ: chờ 250 ms sau khi ngừng gõ; bỏ kết quả cũ nếu đã gõ tiếp.
+const found = ref<TaskRow[]>([])
+const searching = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+let ticket = 0
+function runSearch() {
+  clearTimeout(timer)
+  const my = ++ticket
+  timer = setTimeout(async () => {
+    searching.value = true
+    try {
+      const text = q.value.trim()
+      const r = await searchTasks({ ...(text ? { text } : {}), sort: 'updated_desc', page_size: text ? 8 : 5 })
+      if (my === ticket) found.value = r.items
+    } catch {
+      if (my === ticket) found.value = []
+    } finally {
+      if (my === ticket) searching.value = false
+    }
+  }, 250)
+}
+watch(q, runSearch)
 
 type Item = { kind: 'page'; label: string; to: string; icon: unknown } | { kind: 'task'; id: string; label: string; status: import('@/lib/domain').StatusCode }
 const items = computed<Item[]>(() => {
   const n = normalize(q.value.trim())
   const num = /^(dtp-?)?0*(\d+)$/i.exec(q.value.trim())?.[2]
-  const pages: Item[] = NAV.filter((p) => !p.leadOnly || store.me.role === 'LEAD')
+  const pages: Item[] = NAV.filter((p) => !p.leadOnly || auth.profile?.role === 'LEAD')
     .filter((p) => !n || normalize(p.label).includes(n))
     .map((p) => ({ kind: 'page', label: p.label, to: p.to, icon: p.icon }))
   pages.push(...(!n || normalize('tạo yêu cầu mới').includes(n) ? [{ kind: 'page' as const, label: 'Tạo yêu cầu mới', to: '/tasks/moi', icon: FileText }] : []))
-  const tasks: Item[] = store.visibleTasks
-    .filter((t) => !n || (num ? Number(t.id.slice(4)) === Number(num) || t.id.includes(num) : normalize(t.id + ' ' + t.title).includes(n)))
-    .slice(0, n ? 8 : 5)
-    .map((t) => ({ kind: 'task', id: t.id, label: t.title, status: t.status }))
+  const tasks: Item[] = found.value.map((t) => ({ kind: 'task', id: t.id, label: t.title, status: t.status }))
   return num ? [...tasks, ...pages] : [...pages, ...tasks]
 })
 watch(items, () => (idx.value = 0))
@@ -41,7 +63,8 @@ function go(it: Item | undefined) {
   if (!it) return
   open.value = false
   if (it.kind === 'page') router.push(it.to)
-  else router.push({ query: { ...router.currentRoute.value.query, task: it.id } })
+  else if (router.currentRoute.value.path.startsWith('/tasks')) router.push({ query: { ...router.currentRoute.value.query, task: it.id } })
+  else router.push({ path: '/tasks', query: { task: it.id } })
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') idx.value = Math.min(idx.value + 1, items.value.length - 1)
@@ -83,7 +106,7 @@ function onKey(e: KeyboardEvent) {
               <CornerDownLeft v-if="i === idx" class="size-3.5 text-muted" />
             </button>
           </li>
-          <li v-if="!items.length" class="px-3 py-6 text-center text-muted">Không tìm thấy</li>
+          <li v-if="!items.length" class="px-3 py-6 text-center text-muted">{{ searching ? 'Đang tìm…' : 'Không tìm thấy' }}</li>
         </ul>
       </DialogContent>
     </DialogPortal>

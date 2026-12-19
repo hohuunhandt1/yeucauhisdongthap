@@ -1,90 +1,233 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { RouterLink, useRouter } from 'vue-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
-  AlertTriangle, CalendarClock, Clock3, ExternalLink, Flame, Link2, MessageSquare, Paperclip, Pencil, Send, X, History,
-  FileText, Image as ImageIcon,
+  AlertTriangle, CalendarClock, Clock3, Download, ExternalLink, Flame, History, ImagePlus, Link2, Loader2, MessageSquare,
+  Paperclip, Pencil, RotateCw, Send, ShieldAlert, Trash2, X, FileText,
 } from 'lucide-vue-next'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import PriorityTag from '@/components/ui/PriorityTag.vue'
 import UserAvatar from '@/components/ui/UserAvatar.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import { STATUS_BY_CODE, TYPE_LABEL, UNIT_BY_CODE } from '@/lib/domain'
-import { canEdit } from '@/lib/workflow'
+import AttachmentThumb from './AttachmentThumb.vue'
+import { PRIORITY_LABEL, STATUS_BY_CODE, TYPE_LABEL, UNIT_BY_CODE } from '@/lib/domain'
 import { fmtDate, fmtDateTime, fmtHours, timeAgo } from '@/lib/format'
+import { fmtSize } from '@/lib/files'
+import { daysLeft, threshold } from '@/lib/task-flags'
+import { applyMention, canSeeTask, extractMentions, mentionQuery, renderComment } from '@/lib/mentions'
+import { normalize } from '@/lib/domain'
+import { useUploads } from '@/lib/useUploads'
+import {
+  addComment, deleteComment, deleteDraft, driveStatus, fetchAttachment, getTask, removeAttachment, type AttachmentRow, type HistoryRow,
+} from '@/api/tasks'
 import { useProto } from '@/stores/proto'
+import { useAuth } from '@/stores/auth'
+import { usePeople } from '@/stores/people'
 
 const props = defineProps<{ taskId: string; mode?: 'drawer' | 'page' }>()
 const emit = defineEmits<{ close: [] }>()
-const store = useProto()
-const task = computed(() => store.taskById(props.taskId))
-const tab = ref<'content' | 'comments' | 'history'>('content')
-watch(() => props.taskId, () => (tab.value = 'content'))
+const store = useProto() // thông báo nổi
+const auth = useAuth()
+const people = usePeople()
+const router = useRouter()
+const qc = useQueryClient()
 
-const comments = computed(() => store.db.comments.filter((c) => c.taskId === props.taskId).sort((a, b) => a.at.localeCompare(b.at)))
-const logs = computed(() => store.db.statusLog.filter((l) => l.taskId === props.taskId).sort((a, b) => a.at.localeCompare(b.at)))
-const history = computed(() => store.db.history.filter((h) => h.taskId === props.taskId))
-const actions = computed(() => (task.value ? store.transitionsFor(task.value) : []))
-const editable = computed(() => (task.value ? canEdit(task.value, store.actor) : false))
-const days = computed(() => (task.value ? store.daysLeft(task.value) : null))
-const alert = computed(() => (task.value ? store.threshold(task.value) : null))
+const id = computed(() => props.taskId.toUpperCase())
+const { data, isPending, error, refetch } = useQuery({
+  queryKey: ['task', id],
+  queryFn: () => getTask(id.value),
+  staleTime: 10_000,
+})
+const task = computed(() => data.value?.task)
+const perms = computed(() => data.value?.perms)
+const tab = ref<'content' | 'comments' | 'files' | 'history'>('content')
+watch(id, () => (tab.value = 'content'))
+const reload = () => {
+  qc.invalidateQueries({ queryKey: ['task', id.value] })
+  qc.invalidateQueries({ queryKey: ['tasks'] })
+}
 
-/** Dòng thời gian theo bước: cộng giờ làm việc từng chặng. */
+const days = computed(() => (task.value ? daysLeft(task.value) : null))
+const alert = computed(() => (task.value ? threshold(task.value) : null))
+const name = (uid: string | null) => people.displayName(uid) || (uid ? 'Người dùng' : '—')
+
+/** Dòng thời gian theo bước: giờ làm việc từng chặng (cộng dồn khi chuyển trạng thái – Tuần 4). */
 const phases = computed(() => {
   const t = task.value
   if (!t) return []
   return [
-    { label: 'Chờ Team Lead', hours: t.leadWaitHours, color: 'var(--st-PENDING_APPROVAL)' },
-    { label: 'DEV thực hiện', hours: t.devHours, color: 'var(--st-IN_PROGRESS)' },
-    { label: 'BA test', hours: t.baTestHours, color: 'var(--st-READY_TEST)' },
+    { label: 'Chờ Team Lead', hours: Number(t.lead_wait_hours) || 0, color: 'var(--st-PENDING_APPROVAL)' },
+    { label: 'DEV thực hiện', hours: Number(t.dev_hours) || 0, color: 'var(--st-IN_PROGRESS)' },
+    { label: 'BA test', hours: Number(t.ba_test_hours) || 0, color: 'var(--st-READY_TEST)' },
   ]
 })
 const totalHours = computed(() => phases.value.reduce((s, p) => s + p.hours, 0))
 
+/* ---------- Bình luận ---------- */
+const comments = computed(() => [...(data.value?.comments ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)))
 const draft = ref('')
-const mention = computed(() => /@([\p{L}\s]{0,20})$/u.exec(draft.value)?.[1] ?? null)
+const canMention = computed(() => (task.value ? people.rows.filter((p) => p.id !== auth.profile?.id && canSeeTask(task.value!, p)) : []))
+const mention = computed(() => mentionQuery(draft.value))
 const mentionList = computed(() =>
-  mention.value === null ? [] : store.activePeople().filter((p) => p.name.toLowerCase().includes(mention.value!.trim().toLowerCase())).slice(0, 5),
+  mention.value === null ? [] : canMention.value.filter((p) => normalize(p.name || p.email).includes(normalize(mention.value!.trim()))).slice(0, 6),
 )
-function pickMention(name: string) {
-  draft.value = draft.value.replace(/@([\p{L}\s]{0,20})$/u, `@${name} `)
-}
+const sendM = useMutation({
+  mutationFn: () => addComment(id.value, draft.value.trim(), extractMentions(draft.value, canMention.value.map((p) => ({ id: p.id, name: p.name || p.email })))),
+  onSuccess: () => {
+    draft.value = ''
+    reload()
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
 function send() {
-  if (!draft.value.trim()) return
-  store.addComment(props.taskId, draft.value.trim())
-  draft.value = ''
-  store.toast('Đã gửi bình luận')
+  if (draft.value.trim() && !sendM.isPending.value) sendM.mutate()
 }
-function actionVariant(to: string, req: boolean) {
-  if (req) return 'danger'
-  if (to === 'DONE' || to === 'TEST_OK') return 'success'
-  return 'primary'
+const delCommentM = useMutation({
+  mutationFn: (cid: number) => deleteComment(cid),
+  onSuccess: () => {
+    store.toast('Đã xóa bình luận')
+    reload()
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+function delComment(cid: number) {
+  if (confirm('Xóa bình luận này?')) delCommentM.mutate(cid)
 }
-function renderBody(s: string) {
-  return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!).replace(/@([\p{L}]+(?:\s[\p{L}]+){0,3})/gu, '<b class="text-brand-700 dark:text-brand-300">@$1</b>')
+const commentHtml = (body: string, mentions: string[]) => renderComment(body, mentions.map((m) => people.displayName(m)).filter(Boolean))
+
+/* ---------- File đính kèm ---------- */
+const files = computed(() => data.value?.attachments ?? [])
+const drive = useQuery({ queryKey: ['drive-status'], queryFn: driveStatus, staleTime: 60_000 })
+const uploads = useUploads()
+const dragOver = ref(false)
+async function addFiles(list: FileList | File[]) {
+  if (!perms.value?.attach) return store.toast('Bạn không đính kèm được file vào task này ở trạng thái hiện tại.', 'error')
+  if (!drive.data.value?.connected) return store.toast('Team Lead chưa kết nối Google Drive nên chưa đính kèm file được.', 'error')
+  tab.value = 'files'
+  const errs = await uploads.add(list)
+  errs.forEach((e) => store.toast(e, 'error'))
+  const failed = await uploads.uploadAll(id.value)
+  reload()
+  if (!failed) uploads.clearDone()
 }
-const fakeFiles = computed(() =>
-  task.value && Number(task.value.id.slice(-1)) % 3 === 0
-    ? [
-        { name: 'anh-loi-phieu-in.png', size: '284 KB', img: true },
-        { name: 'mau-phieu-moi.pdf', size: '1,2 MB', img: false },
-      ]
-    : [],
-)
+function onPaste(e: ClipboardEvent) {
+  const imgs = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'))
+  if (imgs.length && perms.value?.attach) {
+    e.preventDefault()
+    addFiles(imgs)
+  }
+}
+onBeforeUnmount(() => uploads.dispose())
+
+async function openFile(a: AttachmentRow, download = false) {
+  if (!a.has_file && a.external_url) return window.open(a.external_url, '_blank', 'noopener')
+  try {
+    const blob = await fetchAttachment(a.id)
+    const url = URL.createObjectURL(blob)
+    if (download || !(a.mime?.startsWith('image/') || a.mime === 'application/pdf' || a.mime === 'text/plain')) {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = a.name
+      link.click()
+    } else {
+      window.open(url, '_blank', 'noopener')
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  } catch (e) {
+    store.toast((e as Error).message, 'error')
+  }
+}
+const removeFileM = useMutation({
+  mutationFn: (fid: number) => removeAttachment(fid),
+  onSuccess: () => {
+    store.toast('Đã gỡ file khỏi task')
+    reload()
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+function removeFile(a: AttachmentRow) {
+  if (confirm(`Gỡ file "${a.name}" khỏi task?`)) removeFileM.mutate(a.id)
+}
+
+/* ---------- Lịch sử ---------- */
+const FIELD: Record<string, string> = {
+  title: 'Tiêu đề', description: 'Tình huống phát sinh', expectation: 'Mong muốn', type: 'Loại', module: 'Phân hệ', unit_codes: 'Đơn vị',
+  priority: 'Ưu tiên', menu_path: 'Đường dẫn menu', rpt_code: 'RPT code', due_date: 'Hạn', labels: 'Nhãn', assignee: 'DEV', template_id: 'Mẫu phiếu',
+}
+function histText(h: HistoryRow) {
+  if (h.field === '_created') return 'tạo task'
+  if (h.field === '_attach') return `đính kèm file "${h.new_value}"`
+  if (h.field === '_detach') return `gỡ file "${h.old_value}"`
+  if (h.field === '_deleted') return 'xóa nháp'
+  return ''
+}
+function histVal(h: HistoryRow, v: string | null) {
+  if (!v) return '(trống)'
+  if (h.field === 'type') return TYPE_LABEL[v as keyof typeof TYPE_LABEL] ?? v
+  if (h.field === 'priority') return PRIORITY_LABEL[v as keyof typeof PRIORITY_LABEL] ?? v
+  if (h.field === 'assignee') return name(v)
+  if (h.field === 'due_date') return fmtDate(v)
+  if (h.field === 'unit_codes') return v.split(', ').map((c) => UNIT_BY_CODE[c]?.short ?? c).join(', ')
+  return v.length > 140 ? v.slice(0, 140) + '…' : v
+}
+const longField = (f: string) => f === 'description' || f === 'expectation'
+const logs = computed(() => [...(data.value?.status_log ?? [])].sort((a, b) => b.at.localeCompare(a.at)))
+
+/* ---------- Thao tác ---------- */
+function copyLink() {
+  navigator.clipboard.writeText(`${location.origin}/tasks/${id.value}`).then(() => store.toast('Đã sao chép link task'))
+}
+const delDraftM = useMutation({
+  mutationFn: () => deleteDraft(id.value),
+  onSuccess: () => {
+    store.toast(`Đã xóa nháp ${id.value}`)
+    qc.invalidateQueries({ queryKey: ['tasks'] })
+    if (props.mode === 'drawer') emit('close')
+    else router.push('/tasks')
+  },
+  onError: (e: Error) => store.toast(e.message, 'error'),
+})
+function delDraft() {
+  if (confirm(`Xóa nháp ${id.value}? Nháp đã xóa không khôi phục được trên web.`)) delDraftM.mutate()
+}
+const waitingFor = {
+  DRAFT: 'người tạo gửi duyệt', PENDING_APPROVAL: 'Team Lead duyệt', NEED_INFO: 'người tạo bổ sung', TODO: 'DEV nhận việc',
+  IN_PROGRESS: 'DEV hoàn thành', READY_TEST: 'BA test', TEST_FAIL: 'DEV nhận fix', TEST_OK: 'Team Lead xác nhận', DONE: '',
+} as const
 </script>
 
 <template>
-  <div v-if="!task" class="p-10 text-center text-muted">Không tìm thấy task {{ taskId }} hoặc bạn không có quyền xem.</div>
-  <div v-else class="flex h-full flex-col">
+  <div v-if="isPending" class="flex h-full items-center justify-center p-10 text-muted"><Loader2 class="mr-2 size-5 animate-spin" />Đang tải {{ id }}…</div>
+  <div v-else-if="error || !task" class="space-y-3 p-10 text-center">
+    <p class="text-muted">{{ error?.message ?? `Không tìm thấy task ${id} hoặc bạn không có quyền xem.` }}</p>
+    <div class="flex justify-center gap-2">
+      <UiButton v-if="error" size="sm" @click="refetch()"><RotateCw />Thử lại</UiButton>
+      <UiButton v-if="mode === 'drawer'" size="sm" variant="ghost" @click="emit('close')">Đóng</UiButton>
+    </div>
+  </div>
+  <div
+    v-else
+    class="relative flex h-full flex-col"
+    @paste="onPaste"
+    @dragover.prevent="perms?.attach && (dragOver = true)"
+    @dragleave.self="dragOver = false"
+    @drop.prevent="dragOver = false; addFiles($event.dataTransfer?.files ?? [])"
+  >
+    <div v-if="dragOver" class="pointer-events-none absolute inset-2 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-brand-500 bg-brand-50/90 text-brand-800 dark:bg-brand-950/90 dark:text-brand-200">
+      <span class="flex items-center gap-2 font-semibold"><ImagePlus class="size-5" />Thả file để đính kèm vào {{ task.id }}</span>
+    </div>
     <!-- Đầu trang -->
     <div class="border-b border-line px-5 pt-4 pb-3 sm:px-6">
-      <div class="flex items-center gap-2 text-[13px]">
+      <div class="flex flex-wrap items-center gap-2 text-[13px]">
         <span class="font-mono font-semibold text-brand-700 dark:text-brand-300">{{ task.id }}</span>
         <StatusBadge :status="task.status" full />
+        <span v-if="task.legacy_ref === 'LOADTEST'" class="rounded bg-surface-2 px-1.5 text-[11px] font-medium text-muted">Dữ liệu test</span>
         <span v-if="alert" class="inline-flex items-center gap-1 rounded-full bg-orange-100 px-2 py-0.5 text-xs font-medium text-orange-800 dark:bg-orange-950 dark:text-orange-300"><Flame class="size-3.5" />{{ alert }}</span>
         <div class="ml-auto flex items-center gap-1">
-          <RouterLink v-if="editable" :to="`/tasks/${task.id}/sua`" class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Sửa task"><Pencil class="size-4" /></RouterLink>
-          <button class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Sao chép link" @click="store.toast('Đã sao chép link task')"><Link2 class="size-4" /></button>
+          <RouterLink v-if="perms?.edit" :to="`/tasks/${task.id}/sua`" class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Sửa task"><Pencil class="size-4" /></RouterLink>
+          <button v-if="perms?.delete" class="rounded-md p-1.5 text-muted hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950" title="Xóa nháp" @click="delDraft"><Trash2 class="size-4" /></button>
+          <button class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Sao chép link" @click="copyLink"><Link2 class="size-4" /></button>
           <RouterLink v-if="mode === 'drawer'" :to="`/tasks/${task.id}`" class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Mở trang riêng"><ExternalLink class="size-4" /></RouterLink>
           <button v-if="mode === 'drawer'" class="rounded-md p-1.5 text-muted hover:bg-surface-2" title="Đóng (Esc)" @click="emit('close')"><X class="size-5" /></button>
         </div>
@@ -95,11 +238,11 @@ const fakeFiles = computed(() =>
     <div class="grid min-h-0 flex-1 overflow-y-auto scroll-thin lg:grid-cols-[1fr_340px] lg:overflow-hidden">
       <!-- Cột trái -->
       <div class="order-2 min-w-0 lg:order-1 lg:overflow-y-auto lg:scroll-thin">
-        <div class="sticky top-0 z-10 flex gap-1 border-b border-line bg-surface px-5 sm:px-6">
+        <div class="sticky top-0 z-10 flex gap-1 overflow-x-auto border-b border-line bg-surface px-5 sm:px-6">
           <button
-            v-for="[k, label, icon, n] in ([['content', 'Nội dung', FileText, 0], ['comments', 'Bình luận', MessageSquare, comments.length], ['history', 'Lịch sử', History, logs.length + history.length]] as const)"
+            v-for="[k, label, icon, n] in ([['content', 'Nội dung', FileText, 0], ['comments', 'Bình luận', MessageSquare, comments.length], ['files', 'File', Paperclip, files.length], ['history', 'Lịch sử', History, logs.length + (data?.history.length ?? 0)]] as const)"
             :key="k"
-            class="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] font-medium"
+            class="-mb-px inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-[13px] font-medium"
             :class="tab === k ? 'border-brand-600 text-brand-700 dark:text-brand-300' : 'border-transparent text-muted hover:text-ink'"
             @click="tab = k"
           >
@@ -108,115 +251,166 @@ const fakeFiles = computed(() =>
           </button>
         </div>
 
+        <!-- Nội dung -->
         <div v-if="tab === 'content'" class="space-y-5 px-5 py-5 sm:px-6">
-          <div v-if="task.returnReason && ['NEED_INFO', 'TEST_FAIL'].includes(task.status)" class="flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+          <div v-if="task.return_reason && ['NEED_INFO', 'TEST_FAIL'].includes(task.status)" class="flex gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-3 text-[13px] text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
             <AlertTriangle class="mt-0.5 size-4 shrink-0" />
-            <div><b>Lý do trả về:</b> {{ task.returnReason }}</div>
+            <div><b>Lý do trả về:</b> {{ task.return_reason }}</div>
           </div>
           <section>
             <h3 class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Tình huống phát sinh</h3>
-            <p class="leading-relaxed">{{ task.situation }}</p>
+            <p class="leading-relaxed whitespace-pre-line">{{ task.description || '—' }}</p>
           </section>
           <section>
             <h3 class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Mong muốn</h3>
-            <p class="leading-relaxed">{{ task.expectation }}</p>
+            <p class="leading-relaxed whitespace-pre-line">{{ task.expectation || '—' }}</p>
           </section>
-          <section v-if="task.menuPath || task.rptCode" class="grid gap-3 rounded-lg bg-surface-2 px-4 py-3 sm:grid-cols-2">
-            <div><div class="text-xs text-muted">Đường dẫn menu</div><div class="font-medium">{{ task.menuPath || '—' }}</div></div>
-            <div><div class="text-xs text-muted">Mẫu phiếu / RPT code</div><div class="font-mono font-medium">{{ task.rptCode || '—' }}</div></div>
+          <section v-if="task.menu_path || task.rpt_code" class="grid gap-3 rounded-lg bg-surface-2 px-4 py-3 sm:grid-cols-2">
+            <div><div class="text-xs text-muted">Đường dẫn menu</div><div class="font-medium">{{ task.menu_path || '—' }}</div></div>
+            <div><div class="text-xs text-muted">Mẫu phiếu / RPT code</div><div class="font-mono font-medium break-all">{{ task.rpt_code || '—' }}</div></div>
           </section>
-          <section>
-            <h3 class="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted uppercase"><Paperclip class="size-3.5" />Đính kèm</h3>
-            <div v-if="fakeFiles.length" class="grid gap-2 sm:grid-cols-2">
-              <div v-for="f in fakeFiles" :key="f.name" class="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
-                <span class="flex size-9 items-center justify-center rounded-md bg-surface-2 text-muted"><component :is="f.img ? ImageIcon : FileText" class="size-4" /></span>
-                <div class="min-w-0"><div class="truncate text-[13px] font-medium">{{ f.name }}</div><div class="text-xs text-muted">{{ f.size }}</div></div>
-              </div>
-            </div>
-            <div class="mt-2 rounded-lg border border-dashed border-line px-4 py-4 text-center text-[13px] text-muted">Kéo thả file vào đây hoặc dán ảnh (Ctrl+V) · tối đa 5 MB · che thông tin bệnh nhân trước khi tải lên</div>
+          <section v-if="data?.parent || data?.children.length" class="text-[13px]">
+            <h3 class="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Task liên quan</h3>
+            <ul class="space-y-1">
+              <li v-for="r in [...(data?.parent ? [{ ...data.parent, rel: 'Task cha' }] : []), ...(data?.children ?? []).map((c) => ({ ...c, rel: 'Task con' }))]" :key="r.id" class="flex items-center gap-2">
+                <span class="w-16 text-xs text-muted">{{ r.rel }}</span>
+                <RouterLink :to="{ query: { task: r.id } }" class="font-mono text-xs font-semibold text-brand-700 hover:underline dark:text-brand-300">{{ r.id }}</RouterLink>
+                <span class="truncate">{{ r.title }}</span><StatusBadge :status="r.status" size="sm" class="ml-auto shrink-0" />
+              </li>
+            </ul>
           </section>
+          <button v-if="files.length" class="inline-flex items-center gap-1.5 text-[13px] text-brand-700 hover:underline dark:text-brand-300" @click="tab = 'files'"><Paperclip class="size-4" />{{ files.length }} file đính kèm</button>
         </div>
 
+        <!-- Bình luận -->
         <div v-else-if="tab === 'comments'" class="px-5 py-4 sm:px-6">
           <ul class="space-y-4">
-            <li v-for="c in comments" :key="c.id" class="flex gap-3">
+            <li v-for="c in comments" :key="c.id" class="group flex gap-3">
               <UserAvatar :id="c.author" size="md" />
               <div class="min-w-0 flex-1">
                 <div class="flex items-baseline gap-2 text-[13px]">
-                  <b>{{ store.person(c.author)?.name }}</b><span class="text-xs text-muted">{{ timeAgo(c.at) }}</span>
+                  <b>{{ name(c.author) }}</b><span class="text-xs text-muted" :title="fmtDateTime(c.created_at)">{{ timeAgo(c.created_at) }}</span>
                   <span v-if="c.kind === 'RETURN'" class="rounded bg-red-100 px-1.5 text-[11px] font-medium text-red-800 dark:bg-red-950 dark:text-red-300">Trả về</span>
+                  <button v-if="c.can_remove" class="ml-auto hidden text-xs text-muted group-hover:inline hover:text-red-600" @click="delComment(c.id)">Xóa</button>
                 </div>
-                <p class="mt-1 leading-relaxed" v-html="renderBody(c.body)"></p>
+                <p class="mt-1 leading-relaxed break-words whitespace-pre-line" v-html="commentHtml(c.body, c.mentions)"></p>
               </div>
             </li>
             <li v-if="!comments.length" class="py-6 text-center text-muted">Chưa có bình luận.</li>
           </ul>
-          <div class="relative mt-5 flex gap-3">
-            <UserAvatar :id="store.me.id" size="md" />
+          <div v-if="perms?.comment" class="relative mt-5 flex gap-3">
+            <UserAvatar :id="auth.profile?.id" size="md" />
             <div class="flex-1">
-              <textarea v-model="draft" rows="2" class="input" placeholder="Viết bình luận… gõ @ để nhắc tên" @keydown.ctrl.enter="send"></textarea>
-              <div v-if="mentionList.length" class="card absolute z-10 mt-1 w-60 p-1 shadow-lg">
-                <button v-for="p in mentionList" :key="p.id" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-surface-2" @click="pickMention(p.name)">
-                  <UserAvatar :id="p.id" size="xs" with-name />
+              <textarea v-model="draft" rows="3" maxlength="5000" class="input" placeholder="Viết bình luận… gõ @ để nhắc tên" @keydown.ctrl.enter="send" @keydown.meta.enter="send"></textarea>
+              <div v-if="mentionList.length" class="card absolute z-10 mt-1 w-64 p-1 shadow-lg">
+                <button v-for="p in mentionList" :key="p.id" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-surface-2" @click="draft = applyMention(draft, p.name || p.email)">
+                  <UserAvatar :id="p.id" size="xs" with-name /><span class="ml-auto text-[11px] text-muted">{{ p.role === 'LEAD' ? 'Lead' : p.role }}</span>
                 </button>
               </div>
               <div class="mt-2 flex items-center justify-between">
-                <span class="text-xs text-muted">Ctrl+Enter để gửi</span>
-                <UiButton size="sm" variant="primary" :disabled="!draft.trim()" @click="send"><Send />Gửi</UiButton>
+                <span class="text-xs text-muted">Ctrl+Enter để gửi · chỉ nhắc được người xem được task này</span>
+                <UiButton size="sm" variant="primary" :disabled="!draft.trim() || sendM.isPending.value" @click="send"><Loader2 v-if="sendM.isPending.value" class="animate-spin" /><Send v-else />Gửi</UiButton>
               </div>
             </div>
           </div>
         </div>
 
+        <!-- File -->
+        <div v-else-if="tab === 'files'" class="space-y-4 px-5 py-4 sm:px-6">
+          <template v-if="perms?.attach">
+            <div v-if="drive.data.value && !drive.data.value.connected" class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+              Chưa đính kèm được file: Team Lead cần kết nối Google Drive ở <RouterLink to="/cai-dat?tab=drive" class="font-medium underline">Cài đặt → Lưu file</RouterLink>.
+            </div>
+            <label
+              v-else
+              class="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-line px-4 py-5 text-center text-[13px] text-muted hover:border-brand-300"
+            >
+              <ImagePlus class="size-6" />
+              <span><b class="text-ink">Kéo thả file</b>, bấm để chọn, hoặc <b class="text-ink">dán ảnh Ctrl+V</b></span>
+              <span class="text-xs">Ảnh, PDF, Word, Excel, TXT · tối đa 10 MB · ảnh tự nén trước khi tải lên</span>
+              <input type="file" multiple class="hidden" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" @change="addFiles(($event.target as HTMLInputElement).files ?? []); ($event.target as HTMLInputElement).value = ''" />
+            </label>
+            <div class="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+              <ShieldAlert class="size-4 shrink-0" />Che họ tên, mã bệnh nhân, CCCD trên ảnh chụp trước khi đính kèm.
+            </div>
+          </template>
+
+          <ul v-if="uploads.items.value.length" class="space-y-2">
+            <li v-for="u in uploads.items.value" :key="u.key" class="flex items-center gap-3 rounded-lg border border-line px-3 py-2">
+              <img v-if="u.preview" :src="u.preview" class="size-10 rounded object-cover" alt="" />
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-[13px] font-medium">{{ u.name }} <span class="font-normal text-muted">· {{ fmtSize(u.size) }}</span></div>
+                <div v-if="u.state === 'error'" class="text-xs text-red-600">{{ u.error }}</div>
+                <div v-else class="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2"><div class="h-full bg-brand-600 transition-[width]" :style="{ width: (u.state === 'done' ? 100 : u.pct) + '%' }"></div></div>
+              </div>
+              <button v-if="u.state === 'error'" class="text-xs text-brand-700 hover:underline dark:text-brand-300" @click="uploads.uploadAll(id).then(() => reload())">Thử lại</button>
+              <button v-if="u.state !== 'uploading'" class="rounded p-1 text-muted hover:text-ink" title="Bỏ" @click="uploads.remove(u.key)"><X class="size-4" /></button>
+            </li>
+          </ul>
+
+          <div v-if="files.length" class="grid gap-2 sm:grid-cols-2">
+            <div v-for="a in files" :key="a.id" class="group flex items-center gap-3 rounded-lg border border-line px-2.5 py-2">
+              <button class="size-12 shrink-0 overflow-hidden rounded-md" :title="`Mở ${a.name}`" @click="openFile(a)"><AttachmentThumb :id="a.id" :mime="a.mime" :has-file="a.has_file" /></button>
+              <div class="min-w-0 flex-1">
+                <button class="block max-w-full truncate text-left text-[13px] font-medium hover:underline" @click="openFile(a)">{{ a.name }}</button>
+                <div class="truncate text-xs text-muted">{{ fmtSize(a.size_bytes) }}<template v-if="a.size_bytes"> · </template>{{ name(a.by) }} · {{ timeAgo(a.at) }}</div>
+              </div>
+              <button v-if="a.has_file" class="rounded p-1 text-muted opacity-0 group-hover:opacity-100 hover:text-ink" title="Tải về" @click="openFile(a, true)"><Download class="size-4" /></button>
+              <button v-if="a.can_remove" class="rounded p-1 text-muted opacity-0 group-hover:opacity-100 hover:text-red-600" title="Gỡ file" @click="removeFile(a)"><Trash2 class="size-4" /></button>
+            </div>
+          </div>
+          <p v-else-if="!uploads.items.value.length" class="py-6 text-center text-muted">Chưa có file đính kèm.</p>
+        </div>
+
+        <!-- Lịch sử -->
         <div v-else class="px-5 py-4 sm:px-6">
           <ol class="relative ml-2 border-l border-line">
-            <li v-for="l in [...logs].reverse()" :key="l.id" class="relative pb-5 pl-5">
+            <li v-for="l in logs" :key="l.id" class="relative pb-5 pl-5">
               <span class="absolute top-1 -left-[5px] size-2.5 rounded-full ring-4 ring-surface" :style="{ backgroundColor: `var(--st-${l.to})` }"></span>
               <div class="flex flex-wrap items-center gap-1.5 text-[13px]">
-                <b>{{ store.person(l.by)?.name }}</b>
+                <b>{{ name(l.by) }}</b>
                 <template v-if="l.from"><span class="text-muted">chuyển</span><StatusBadge :status="l.from" size="sm" /><span class="text-muted">→</span></template>
                 <span v-else class="text-muted">tạo task</span>
                 <StatusBadge :status="l.to" size="sm" />
               </div>
-              <div class="mt-0.5 text-xs text-muted">{{ fmtDateTime(l.at) }}<template v-if="l.from"> · ở trạng thái trước {{ fmtHours(l.hoursInFrom) }} làm việc</template></div>
+              <div class="mt-0.5 text-xs text-muted">{{ fmtDateTime(l.at) }}<template v-if="l.from && l.hours"> · ở trạng thái trước {{ fmtHours(Number(l.hours)) }} làm việc</template></div>
               <p v-if="l.note" class="mt-1 text-[13px] italic">“{{ l.note }}”</p>
             </li>
           </ol>
-          <div v-if="history.length" class="mt-2 border-t border-line pt-4">
-            <h4 class="mb-2 text-xs font-semibold text-muted uppercase">Sửa thông tin</h4>
-            <div v-for="h in history" :key="h.id" class="text-[13px]">
-              <b>{{ store.person(h.by)?.name }}</b> đổi <b>{{ h.field }}</b>: <s class="text-muted">{{ h.oldValue }}</s> → {{ h.newValue }}
-              <span class="text-xs text-muted">· {{ fmtDateTime(h.at) }}</span>
-            </div>
+          <div v-if="data?.history.length" class="mt-2 border-t border-line pt-4">
+            <h4 class="mb-2 text-xs font-semibold text-muted uppercase">Sửa thông tin, file</h4>
+            <ul class="space-y-2">
+              <li v-for="h in data.history" :key="h.id" class="text-[13px]">
+                <b>{{ name(h.by) }}</b>
+                <template v-if="histText(h)"> {{ histText(h) }}</template>
+                <template v-else-if="longField(h.field)"> sửa <b>{{ FIELD[h.field] }}</b></template>
+                <template v-else> đổi <b>{{ FIELD[h.field] ?? h.field }}</b>: <s class="text-muted">{{ histVal(h, h.old_value) }}</s> → {{ histVal(h, h.new_value) }}</template>
+                <span class="text-xs text-muted"> · {{ fmtDateTime(h.at) }}</span>
+              </li>
+            </ul>
           </div>
         </div>
       </div>
 
       <!-- Cột phải -->
       <aside class="order-1 space-y-5 border-b border-line bg-canvas/50 px-5 py-4 lg:order-2 lg:overflow-y-auto lg:border-b-0 lg:border-l lg:scroll-thin">
-        <div v-if="actions.length" class="flex flex-wrap gap-2">
-          <UiButton
-            v-for="a in actions"
-            :key="a.to"
-            :variant="actionVariant(a.to, a.requireComment)"
-            class="flex-1"
-            @click="store.requestTransition(task.id, a.to)"
-            >{{ a.label }}</UiButton
-          >
+        <div v-if="task.status !== 'DONE'" class="rounded-lg border border-dashed border-line px-3 py-2.5 text-[13px] text-muted">
+          Đang chờ {{ waitingFor[task.status] }}.
+          <span class="mt-1 block text-xs">Các nút chuyển bước (gửi duyệt, duyệt, nhận việc, test…) có ở Tuần 4.</span>
         </div>
-        <p v-else-if="task.status !== 'DONE'" class="rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-muted">
-          Đang chờ {{ ({ DRAFT: 'người tạo gửi duyệt', PENDING_APPROVAL: 'Team Lead duyệt', NEED_INFO: 'người tạo bổ sung', TODO: 'DEV nhận việc', IN_PROGRESS: 'DEV hoàn thành', READY_TEST: 'BA test', TEST_FAIL: 'DEV nhận fix', TEST_OK: 'Team Lead xác nhận', DONE: '' } as const)[task.status] }}.
-        </p>
 
         <dl class="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-[13px]">
-          <dt class="text-muted">Loại</dt><dd>{{ TYPE_LABEL[task.type] }}</dd>
-          <dt class="text-muted">Phân hệ</dt><dd>{{ task.module }}</dd>
+          <dt class="text-muted">Loại</dt><dd>{{ TYPE_LABEL[task.type] ?? task.type }}</dd>
+          <dt class="text-muted">Phân hệ</dt><dd>{{ task.module ?? '—' }}</dd>
           <dt class="text-muted">Đơn vị</dt>
-          <dd class="flex flex-wrap gap-1"><span v-for="u in task.unitCodes" :key="u" class="rounded bg-surface-2 px-1.5 py-0.5 text-xs" :title="UNIT_BY_CODE[u]?.name">{{ UNIT_BY_CODE[u]?.short }}</span></dd>
+          <dd class="flex flex-wrap gap-1">
+            <span v-for="u in task.unit_codes" :key="u" class="rounded bg-surface-2 px-1.5 py-0.5 text-xs" :title="UNIT_BY_CODE[u]?.name">{{ UNIT_BY_CODE[u]?.short ?? u }}</span>
+            <span v-if="!task.unit_codes.length">—</span>
+          </dd>
           <dt class="text-muted">Ưu tiên</dt><dd><PriorityTag :priority="task.priority" /></dd>
           <dt class="text-muted">Hạn</dt>
           <dd class="flex items-center gap-1.5">
-            <CalendarClock class="size-4 text-muted" />{{ fmtDate(task.dueDate) }}
+            <CalendarClock class="size-4 text-muted" />{{ fmtDate(task.due_date) }}
             <span v-if="days !== null && task.status !== 'DONE'" class="rounded px-1.5 text-xs font-medium" :class="days < 0 ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300' : days <= 1 ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300' : 'bg-surface-2 text-muted'">
               {{ days < 0 ? `quá ${-days} ngày` : days === 0 ? 'hôm nay' : `còn ${days} ngày` }}
             </span>
@@ -224,15 +418,16 @@ const fakeFiles = computed(() =>
           <dt class="text-muted">Người tạo</dt><dd><UserAvatar :id="task.reporter" with-name /></dd>
           <dt class="text-muted">DEV</dt><dd><UserAvatar :id="task.assignee" with-name /></dd>
           <dt class="text-muted">BA test</dt><dd><UserAvatar :id="task.tester" with-name /></dd>
-          <dt class="text-muted">Duyệt</dt><dd>{{ task.approvalMode === 'SELF' ? 'BA tự duyệt' : task.approvalMode === 'LEAD' ? 'Team Lead' : '—' }}</dd>
-          <template v-if="task.returnCount"><dt class="text-muted">Số lần trả lỗi</dt><dd class="font-medium text-red-700 dark:text-red-400">{{ task.returnCount }}</dd></template>
+          <dt class="text-muted">Duyệt</dt><dd>{{ task.approval_mode === 'SELF' ? 'BA tự duyệt' : task.approval_mode === 'LEAD' ? 'Team Lead' : '—' }}</dd>
+          <template v-if="task.return_count"><dt class="text-muted">Số lần trả lỗi</dt><dd class="font-medium text-red-700 dark:text-red-400">{{ task.return_count }}</dd></template>
           <template v-if="task.labels.length"><dt class="text-muted">Nhãn</dt><dd class="flex flex-wrap gap-1"><span v-for="l in task.labels" :key="l" class="rounded-full border border-line px-2 text-xs">{{ l }}</span></dd></template>
-          <dt class="text-muted">Tạo lúc</dt><dd>{{ fmtDateTime(task.createdAt) }}</dd>
+          <dt class="text-muted">Tạo lúc</dt><dd>{{ fmtDateTime(task.created_at) }}</dd>
+          <dt class="text-muted">Cập nhật</dt><dd>{{ timeAgo(task.updated_at) }}</dd>
         </dl>
 
         <div>
           <h4 class="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted uppercase"><Clock3 class="size-3.5" />Thời gian theo bước (giờ làm việc)</h4>
-          <div class="flex h-2.5 overflow-hidden rounded-full bg-surface-2">
+          <div class="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-surface-2">
             <div v-for="p in phases" :key="p.label" :style="{ width: totalHours ? (p.hours / totalHours) * 100 + '%' : '0', backgroundColor: p.color }"></div>
           </div>
           <ul class="mt-2.5 space-y-1.5 text-[13px]">
